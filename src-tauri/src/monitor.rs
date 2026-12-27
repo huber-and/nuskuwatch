@@ -45,7 +45,7 @@ pub fn now() -> i64 {
 
 pub struct Monitor {
     inner: Mutex<Inner>,
-    pub secrets: Secrets,
+    pub secrets: Arc<Secrets>,
     wake: Notify,
 }
 
@@ -126,7 +126,7 @@ impl Monitor {
         };
         Self {
             inner: Mutex::new(inner),
-            secrets,
+            secrets: Arc::new(secrets),
             wake: Notify::new(),
         }
     }
@@ -335,7 +335,7 @@ impl Monitor {
                 }
             }
             Check::Grafana { instance, .. } => {
-                let (instance, token) = match self.grafana(instance, context) {
+                let (instance, token) = match self.grafana(instance, context).await {
                     Ok(found) => found,
                     Err(error) => return (failed(error), false),
                 };
@@ -354,7 +354,7 @@ impl Monitor {
                 };
                 (entries.iter().map(judge).collect(), false)
             }
-            Check::Loki(loki) => match self.grafana(&loki.instance, context) {
+            Check::Loki(loki) => match self.grafana(&loki.instance, context).await {
                 Ok((instance, token)) => {
                     let outcome = loki::check(loki, instance, token.as_deref()).await;
                     (vec![outcome], false)
@@ -365,7 +365,7 @@ impl Monitor {
                 let secret = if http.auth == Auth::None {
                     Ok(None)
                 } else {
-                    self.secret(&format!("check:{}", first.id))
+                    self.secret(format!("check:{}", first.id)).await
                 };
                 match secret {
                     Ok(secret) => (vec![http::check(http, secret.as_deref()).await], false),
@@ -386,18 +386,21 @@ impl Monitor {
     }
 
     /// An instance with its token.
-    fn grafana<'a>(
+    async fn grafana<'a>(
         &self,
         id: &str,
         context: &'a Context,
     ) -> Result<(&'a Grafana, Option<String>), String> {
         let instance = context.config.instance(id).ok_or("Grafana?")?;
-        let token = self.secret(&format!("grafana:{id}"))?;
+        let token = self.secret(format!("grafana:{id}")).await?;
         Ok((instance, token))
     }
 
-    fn secret(&self, holder: &str) -> Result<Option<String>, String> {
-        self.secrets.get(holder).map_err(|error| {
+    /// The system may ask the user first. The other checks must not wait for that.
+    async fn secret(&self, holder: String) -> Result<Option<String>, String> {
+        let secrets = self.secrets.clone();
+        let found = blocking(move || secrets.get(&holder)).await;
+        found.map_err(|error| {
             t(
                 format!("Kein Zugriff auf den Schlüsselbund: {error}"),
                 format!("No access to the keychain: {error}"),
