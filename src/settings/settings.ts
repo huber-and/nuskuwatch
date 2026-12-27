@@ -150,10 +150,10 @@ function entriesPanel(): HTMLElement[] {
   kind.setAttribute('aria-label', t('Art', 'Kind'));
   for (const [value, label] of Object.entries(KIND_LABELS)) kind.add(new Option(label, value));
   const add = button(t('Hinzufügen …', 'Add …'), async () => {
-    if (kind.value === 'grafana' && !config.grafana.length) {
+    if (['grafana', 'loki'].includes(kind.value) && !config.grafana.length) {
       throw t('Lege zuerst unter „Grafana“ eine Instanz an.', 'First add an instance under "Grafana".');
     }
-    await edit({ id: crypto.randomUUID(), name: '', group: entries.at(-1)?.group ?? '', paused: false, link: '', check: newCheck(kind.value as Kind) });
+    await edit({ id: crypto.randomUUID(), name: '', group: entries.at(-1)?.group ?? '', paused: false, link: '', check: newCheck(kind.value as Kind), ...(kind.value === 'loki' ? { interval: 300 } : {}) });
   });
   add.className = 'primary';
   const bar = element('div', 'bar');
@@ -209,7 +209,7 @@ function grafanaPanel(): HTMLElement[] {
     list.append(listItem(
       instance.name, instance.url + token, button(t('Bearbeiten …', 'Edit …'), () => edit(instance)),
       removeButton(instance.name, async () => {
-        if (entries.some(({ check }) => check.type === 'grafana' && check.instance === instance.id)) {
+        if (entries.some(({ check }) => (check.type === 'grafana' || check.type === 'loki') && check.instance === instance.id)) {
           throw t(`Einträge verwenden „${instance.name}“ noch.`, `Entries still use "${instance.name}".`);
         }
         await save({ grafana: grafana.filter((it) => it !== instance) });

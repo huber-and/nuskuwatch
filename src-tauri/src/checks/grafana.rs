@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use reqwest::Url;
 use serde::Deserialize;
 
 use super::http::{client, reason};
@@ -74,35 +75,58 @@ pub struct Rule {
 }
 
 pub async fn fetch(instance: &Grafana, token: Option<&str>) -> Result<Vec<Rule>, String> {
+    let path = "/api/prometheus/grafana/api/v1/rules";
+    rules_in(&get(instance, token, path, &[]).await?)
+}
+
+/// Asks Grafana, or a data source behind it.
+pub async fn get(
+    instance: &Grafana,
+    token: Option<&str>,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<Vec<u8>, String> {
     let token = token.ok_or_else(|| t("Das Token fehlt", "The token is missing"))?;
-    let url = format!(
-        "{}/api/prometheus/grafana/api/v1/rules",
-        instance.url.trim_end_matches('/')
-    );
+    let address = format!("{}{path}", instance.url.trim_end_matches('/'));
+    let mut url = Url::parse(&address).map_err(|error| error.to_string())?;
+    if !params.is_empty() {
+        url.query_pairs_mut().extend_pairs(params);
+    }
     // A redirect would lead to the page for signing in.
     let response = client(false, TIMEOUT)?.get(url).bearer_auth(token).send();
     let response = response.await.map_err(|error| reason(&error))?;
     let status = response.status().as_u16();
-    match status {
-        200 => (),
-        300..=399 | 401 => {
-            return Err(t(
-                "Grafana nimmt das Token nicht an",
-                "Grafana does not accept the token",
-            )
-            .into())
-        }
-        403 => {
-            return Err(t(
-                "Das Token darf keine Alarmregeln lesen",
-                "The token may not read alert rules",
-            )
-            .into())
-        }
-        _ => return Err(format!("Grafana: HTTP {status}")),
+    let refused = match status {
+        300..=399 | 401 => t(
+            "Grafana nimmt das Token nicht an",
+            "Grafana does not accept the token",
+        ),
+        403 => t(
+            "Das Token darf das in Grafana nicht lesen",
+            "The token may not read this in Grafana",
+        ),
+        _ => "",
+    };
+    if !refused.is_empty() {
+        return Err(refused.into());
     }
     let body = response.bytes().await.map_err(|error| reason(&error))?;
-    rules_in(&body)
+    match status {
+        200 => Ok(body.into()),
+        // Such as a mistake in the query.
+        400 => {
+            let text = String::from_utf8_lossy(&body);
+            let line: String = text
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect();
+            Err(format!("Grafana: HTTP 400 {line}").trim().into())
+        }
+        _ => Err(format!("Grafana: HTTP {status}")),
+    }
 }
 
 fn rules_in(body: &[u8]) -> Result<Vec<Rule>, String> {

@@ -26,6 +26,7 @@ export const KIND_LABELS: Readonly<Record<Kind, string>> = {
   ping: 'Ping',
   workloads: t('Kubernetes-Workloads', 'Kubernetes workloads'),
   grafana: t('Grafana-Alarme', 'Grafana alerts'),
+  loki: t('Logzeilen (Loki)', 'Log lines (Loki)'),
 };
 
 /** What a new entry starts with. */
@@ -43,6 +44,8 @@ export function newCheck(kind: Kind): Check {
       return { type: 'workloads', context: '', namespace: '', names: [] };
     case 'grafana':
       return { type: 'grafana', instance: '', folders: [], labels: {}, firing: 'down' };
+    case 'loki':
+      return { type: 'loki', instance: '', source: '', query: '', minutes: 5, warning: 1, down: 0 };
   }
 }
 
@@ -60,6 +63,8 @@ export function summary(check: Check, instanceName: (id: string) => string): str
       return `${check.context} › ${check.namespace}${check.names.length ? ` › ${check.names.map((name) => name.split('/')[1]).join(', ')}` : ''}`;
     case 'grafana':
       return [instanceName(check.instance), ...check.folders, formatLabels(check.labels).replaceAll('\n', ', ')].filter(Boolean).join(' › ');
+    case 'loki':
+      return `${instanceName(check.instance)} › ${check.query}`;
   }
 }
 

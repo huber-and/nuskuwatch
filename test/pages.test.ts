@@ -51,8 +51,8 @@ beforeEach(() => {
 test('the popover lists problems first and opens links and logs', async () => {
   const mock = await open('popover');
   const names = [...document.querySelectorAll('.line .name')].map((it) => it.textContent);
-  expect(names).toEqual(['Shop', 'Portal Prod', 'Alarme', 'Alte Datenbank', 'Zertifikat', 'Portal']);
-  expect(text()).toContain('2 von 6 auffällig');
+  expect(names).toEqual(['Shop', 'Portal Prod', 'Alarme', 'Fehler im Log', 'Alte Datenbank', 'Zertifikat', 'Portal']);
+  expect(text()).toContain('2 von 7 auffällig');
   button('Portal').click();
   expect(called(mock, 'open_link')).toEqual([{ id: 'Portal', detail: null }]);
   // The list is sorted, the index is not.
@@ -73,7 +73,23 @@ test('the popover follows the status and says why there is no log', async () => 
 
 test('the pages speak English', async () => {
   await open('popover', (it) => (it.language = 'en'));
-  expect(text()).toContain('2 of 6 need attention');
+  expect(text()).toContain('2 of 7 need attention');
+});
+
+test('a log check starts with a limit, and an empty limit means never', async () => {
+  const mock = await open('settings');
+  const kind = document.querySelector('select')!;
+  kind.value = 'loki';
+  button('Hinzufügen …').click();
+  await vi.waitFor(() => expect(field('query')).not.toBeNull());
+  field('name').value = 'Fehler';
+  field('query').value = '{app="shop"} |= "ERROR"';
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  expect(mock.config.entries.at(-1)).toMatchObject({
+    name: 'Fehler', interval: 300,
+    check: { type: 'loki', instance: 'g', source: '', query: '{app="shop"} |= "ERROR"', minutes: 5, warning: 1, down: 0 },
+  });
 });
 
 test('an entry keeps its fields, and the dialog stays open when saving fails', async () => {

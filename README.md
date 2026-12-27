@@ -10,6 +10,7 @@ a click shows what is behind it.
 - **Kubernetes.** Whether the Deployments, StatefulSets and DaemonSets of a namespace have the replicas they want. It goes through your
   installed `kubectl` and only reads.
 - **Grafana.** The state of the alert rules Grafana manages, filtered by folder and label.
+- **Log lines.** Counts the lines a LogQL query finds in Loki, through the same Grafana, and warns from a number you choose.
 - **Logs.** A button opens the log of a workload, or a local log file, in
   [NabuEdit](https://github.com/huber-and/nabuedit), at the moment the trouble began.
 - **Notifications** when something fails and when it recovers. They can be muted for an hour.
@@ -31,7 +32,7 @@ the build and this documentation.
 | State | Meaning |
 |---|---|
 | OK | Everything is as it should be |
-| Warning | Slow answer, certificate about to expire, fewer replicas than wanted, pending alert |
+| Warning | Slow answer, certificate about to expire, fewer replicas than wanted, pending alert, too many log lines |
 | Down | Failed several times in a row, twice unless the settings say otherwise |
 | Unknown | The source itself cannot be asked: Grafana or the cluster is out of reach, or a sign-in is missing |
 | Paused | Not checked |
@@ -53,6 +54,8 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
   app has no Apple certificate.
 - **Grafana** needs the token of a service account with the role *Viewer*. NuskuWatch reads the rules from an address that Grafana's
   own pages use, `/api/prometheus/grafana/api/v1/rules`. Paused rules do not count.
+- **Log lines** are counted by Loki. Only the newest three are fetched, and only when the limit is reached. The service account needs the right to query the data
+  source; without data source permissions in Grafana, *Viewer* has it. The time of a check should be at least its interval, or lines are missed.
 - **kubectl** is searched in the `PATH` and the usual folders, unless the settings name it. If a context asks for a sign-in, NuskuWatch leaves it alone until you choose *Check Now*,
   so that no login windows open in the background.
 - **Logs of workloads** need a NabuEdit that knows `--log`. NabuEdit uses the kubeconfig of its own settings, so the context has to exist there too.

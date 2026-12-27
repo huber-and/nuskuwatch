@@ -132,6 +132,7 @@ function detailList(entry: EntryStatus, details: readonly Detail[]): HTMLElement
   sorted.sort((a, b) => Number(isProblem(b.detail.state)) - Number(isProblem(a.detail.state)));
   for (const { detail, index } of sorted) {
     const item = element('li');
+    item.title = detail.message;
     const name = detail.link ? button(detail.name, t('In Grafana öffnen', 'Open in Grafana'), () => call('open_link', { id: entry.id, detail: index })) : element('span', '', detail.name);
     name.classList.add('name');
     item.append(lamp(detail.state), name, element('span', 'latency', detail.message));

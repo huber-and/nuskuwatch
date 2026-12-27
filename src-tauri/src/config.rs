@@ -146,6 +146,25 @@ pub enum Check {
         #[serde(default)]
         firing: Firing,
     },
+    Loki(Loki),
+}
+
+/// Counts the lines a query finds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loki {
+    /// The Grafana that knows the Loki.
+    pub instance: String,
+    /// Name or uid of the data source. Empty: the only one.
+    #[serde(default)]
+    pub source: String,
+    /// Such as `{app="shop"} |= "ERROR"`.
+    pub query: String,
+    /// How far to look back.
+    pub minutes: u32,
+    /// From how many lines on. Zero: never. The same goes for `down`.
+    pub warning: u64,
+    pub down: u64,
 }
 
 fn warn_days() -> u32 {
@@ -309,18 +328,45 @@ impl Entry {
                 }
                 Ok(())
             }
-            Check::Grafana { instance, .. } => {
-                if instances.iter().any(|it| it.id == *instance) {
-                    return Ok(());
+            Check::Grafana { instance, .. } => known(instance, instances),
+            Check::Loki(loki) => {
+                known(&loki.instance, instances)?;
+                if !loki.query.trim_start().starts_with('{') {
+                    return Err(t(
+                        "Die Abfrage muss mit {…} beginnen, z. B. {app=\"shop\"} |= \"ERROR\"",
+                        "The query must begin with {…}, such as {app=\"shop\"} |= \"ERROR\"",
+                    )
+                    .into());
                 }
-                Err(t(
-                    "Die Grafana-Instanz fehlt",
-                    "The Grafana instance is missing",
-                )
-                .into())
+                if !(1..=1440).contains(&loki.minutes) {
+                    return Err(t(
+                        "Der Zeitraum muss 1 bis 1440 Minuten betragen",
+                        "The time must be 1 to 1440 minutes",
+                    )
+                    .into());
+                }
+                if loki.warning == 0 && loki.down == 0 {
+                    return Err(t(
+                        "Eine Schwelle für Warnung oder Störung fehlt",
+                        "A limit for a warning or a failure is missing",
+                    )
+                    .into());
+                }
+                Ok(())
             }
         }
     }
+}
+
+fn known(instance: &str, instances: &[Grafana]) -> Result<(), String> {
+    if instances.iter().any(|it| it.id == instance) {
+        return Ok(());
+    }
+    Err(t(
+        "Die Grafana-Instanz fehlt",
+        "The Grafana instance is missing",
+    )
+    .into())
 }
 
 fn named(name: &str, what: &str) -> Result<(), String> {
@@ -454,6 +500,7 @@ pub mod tests {
             json!({ "type": "ping", "host": "a b" }),
             json!({ "type": "workloads", "context": "", "namespace": "a" }),
             json!({ "type": "grafana", "instance": "gone" }),
+            json!({ "type": "loki", "instance": "gone", "query": "{a=\"b\"}", "minutes": 5, "warning": 1, "down": 0 }),
         ] {
             let text = check.to_string();
             assert!(
@@ -464,6 +511,23 @@ pub mod tests {
         let check = json!({ "type": "ping", "host": "a" });
         let twice = config(vec![entry("a", check.clone()), entry("a", check)]);
         assert!(twice.validate().is_err());
+    }
+
+    #[test]
+    fn a_log_check_needs_a_query_a_time_and_a_limit() {
+        let instances = [Grafana {
+            id: "g".into(),
+            name: "g".into(),
+            url: "https://g".into(),
+        }];
+        let valid = |query: &str, minutes: u32, warning: u64| {
+            let check = json!({ "type": "loki", "instance": "g", "query": query, "minutes": minutes, "warning": warning, "down": 0 });
+            entry("a", check).validate(&instances).is_ok()
+        };
+        assert!(valid(r#"{a="b"} |= "x""#, 5, 1));
+        assert!(!valid("ERROR", 5, 1));
+        assert!(!valid(r#"{a="b"}"#, 0, 1));
+        assert!(!valid(r#"{a="b"}"#, 5, 0));
     }
 
     #[test]

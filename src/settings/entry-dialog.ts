@@ -88,6 +88,8 @@ function checkForm(check: Check, config: Config, hasSecret: boolean): CheckForm 
       return workloadsForm(check, config.settings);
     case 'grafana':
       return grafanaForm(check, config);
+    case 'loki':
+      return lokiForm(check, config);
     default:
       return hostForm(check);
   }
@@ -228,10 +230,37 @@ function workloadsForm(check: Extract<Check, { type: 'workloads' }>, { kubectl, 
   };
 }
 
+function chooseInstance(fields: Fields, instance: string, config: Config): void {
+  const instances = Object.fromEntries(config.grafana.map(({ id, name }) => [id, name]));
+  fields.choice('instance', 'Grafana', instance || (config.grafana[0]?.id ?? ''), instances);
+}
+
+function lokiForm(check: Extract<Check, { type: 'loki' }>, config: Config): CheckForm {
+  const fields = new Fields();
+  const never = { optional: true, placeholder: t('nie', 'never') };
+  chooseInstance(fields, check.instance, config);
+  fields.text('source', t('Datenquelle', 'Data source'), check.source, { hint: t('Name oder UID in Grafana. Leer: die einzige.', 'Name or UID in Grafana. Empty: the only one.') });
+  fields.area('query', t('Abfrage (LogQL)', 'Query (LogQL)'), check.query, t('Findet die Zeilen, die zählen, z. B. {app="shop"} |= "ERROR"', 'Finds the lines that count, such as {app="shop"} |= "ERROR"'));
+  fields.number('minutes', t('Zeitraum in Minuten', 'Time in minutes'), check.minutes, 1, 1440);
+  fields.number('warning', t('Warnung ab Zeilen', 'Warning from lines'), check.warning || undefined, 1, 1_000_000, never);
+  fields.number('down', t('Störung ab Zeilen', 'Failure from lines'), check.down || undefined, 1, 1_000_000, never);
+  return {
+    nodes: [fields.node],
+    read: () => ({
+      type: 'loki',
+      instance: fields.value('instance'),
+      source: fields.value('source'),
+      query: fields.value('query').trim(),
+      minutes: fields.numberOf('minutes')!,
+      warning: fields.numberOf('warning') ?? 0,
+      down: fields.numberOf('down') ?? 0,
+    }),
+  };
+}
+
 function grafanaForm(check: Extract<Check, { type: 'grafana' }>, config: Config): CheckForm {
   const fields = new Fields();
-  const instances = Object.fromEntries(config.grafana.map(({ id, name }) => [id, name]));
-  fields.choice('instance', 'Grafana', check.instance || (config.grafana[0]?.id ?? ''), instances);
+  chooseInstance(fields, check.instance, config);
   fields.area('folders', t('Ordner', 'Folders'), check.folders.join('\n'), t('Einer je Zeile. Leer: alle.', 'One per line. Empty: all.'));
   fields.area('labels', 'Labels', formatLabels(check.labels), t('Je Zeile name=wert. Alle müssen passen.', 'One name=value per line. All have to match.'));
   fields.choice('firing', t('Ein ausgelöster Alarm ist', 'A firing alert is'), check.firing, {

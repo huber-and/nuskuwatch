@@ -23,8 +23,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::checks::{grafana, http, ping, tcp, tls, workloads};
-use crate::config::{Auth, Check, Config, Entry, Log};
+use crate::checks::{grafana, http, loki, ping, tcp, tls, workloads};
+use crate::config::{Auth, Check, Config, Entry, Grafana, Log};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
 use crate::notify::Notices;
@@ -335,11 +335,8 @@ impl Monitor {
                 }
             }
             Check::Grafana { instance, .. } => {
-                let Some(instance) = context.config.instance(instance) else {
-                    return (failed("Grafana?".into()), false);
-                };
-                let token = match self.secret(&format!("grafana:{}", instance.id)) {
-                    Ok(token) => token,
+                let (instance, token) = match self.grafana(instance, context) {
+                    Ok(found) => found,
                     Err(error) => return (failed(error), false),
                 };
                 let rules = match grafana::fetch(instance, token.as_deref()).await {
@@ -357,6 +354,13 @@ impl Monitor {
                 };
                 (entries.iter().map(judge).collect(), false)
             }
+            Check::Loki(loki) => match self.grafana(&loki.instance, context) {
+                Ok((instance, token)) => {
+                    let outcome = loki::check(loki, instance, token.as_deref()).await;
+                    (vec![outcome], false)
+                }
+                Err(error) => (failed(error), false),
+            },
             Check::Http(http) => {
                 let secret = if http.auth == Auth::None {
                     Ok(None)
@@ -379,6 +383,17 @@ impl Monitor {
                 (vec![blocking(move || ping::check(&host)).await], false)
             }
         }
+    }
+
+    /// An instance with its token.
+    fn grafana<'a>(
+        &self,
+        id: &str,
+        context: &'a Context,
+    ) -> Result<(&'a Grafana, Option<String>), String> {
+        let instance = context.config.instance(id).ok_or("Grafana?")?;
+        let token = self.secret(&format!("grafana:{id}"))?;
+        Ok((instance, token))
     }
 
     fn secret(&self, holder: &str) -> Result<Option<String>, String> {
@@ -475,6 +490,7 @@ impl Inner {
                 Check::Ping { .. } => "ping",
                 Check::Workloads { .. } => "workloads",
                 Check::Grafana { .. } => "grafana",
+                Check::Loki(_) => "loki",
             },
             state,
             since: track.map_or(0, |it| it.since),

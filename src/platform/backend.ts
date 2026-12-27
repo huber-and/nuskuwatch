@@ -108,6 +108,15 @@ export type Check =
       readonly folders: readonly string[];
       readonly labels: Readonly<Record<string, string>>;
       readonly firing: 'down' | 'warning' | 'severity';
+    }
+  | {
+      readonly type: 'loki';
+      readonly instance: string;
+      readonly source: string;
+      readonly query: string;
+      readonly minutes: number;
+      readonly warning: number;
+      readonly down: number;
     };
 
 export interface Entry {

@@ -50,6 +50,7 @@ export const mock = {
         detail('db', 'warning', '2 von 3 bereit', { workload: 'statefulset/db' }),
       ])),
       entry('Alarme', 'Prod', 'grafana', outcome('ok', '14 Regeln ruhig'), { link: 'https://grafana.example.com/alerting/list' }),
+      entry('Fehler im Log', 'Prod', 'loki', outcome('ok', '0 Zeilen in 5 min', 90)),
       entry('Alte Datenbank', 'Prod', 'tcp', null, { state: 'paused' }),
     ],
   } as Status,

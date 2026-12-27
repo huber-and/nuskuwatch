@@ -18,6 +18,7 @@
 
 pub mod grafana;
 pub mod http;
+pub mod loki;
 pub mod ping;
 pub mod tcp;
 pub mod tls;

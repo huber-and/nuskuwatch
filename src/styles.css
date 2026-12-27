@@ -84,7 +84,7 @@ button.sure { border-color: var(--down); color: var(--down); }
 .popover .line .name { font-weight: 600; }
 .popover .line button:not(.name), .popover li button:not(.name) { padding: 0 6px; font-size: 11px; }
 .latency { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.popover li .latency { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popover li .latency { flex: 0 1 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message { padding-left: 21px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .popover .toggle { margin-left: -4px; padding: 0 4px; border: 0; }
 .popover ul { margin: 2px 0 2px 21px; list-style: none; }
