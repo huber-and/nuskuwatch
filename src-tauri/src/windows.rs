@@ -14,7 +14,7 @@
 //
 // Author: Andreas Huber
 
-//! The three windows: the popover at the icon, the settings and the small window that stays on the desktop.
+//! The two windows: the popover at the icon and the settings.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -172,25 +172,6 @@ pub fn show_settings(app: &AppHandle) -> tauri::Result<()> {
             .min_inner_size(560.0, 400.0)
             .build()?;
     window.set_focus()
-}
-
-/// Opens, updates or closes the small window.
-pub fn update_mini(app: &AppHandle, visible: bool, on_top: bool) -> tauri::Result<()> {
-    match app.get_webview_window("mini") {
-        Some(window) if !visible => window.close(),
-        Some(window) => window.set_always_on_top(on_top),
-        None if !visible => Ok(()),
-        None => WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
-            .title("NuskuWatch")
-            .inner_size(240.0, 140.0)
-            .min_inner_size(140.0, 60.0)
-            .decorations(false)
-            .skip_taskbar(true)
-            .always_on_top(on_top)
-            .focused(false)
-            .build()
-            .map(|_| ()),
-    }
 }
 
 #[cfg(test)]

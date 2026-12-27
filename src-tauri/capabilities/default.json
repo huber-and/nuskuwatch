@@ -2,10 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The pages listen for the status and call the app's own commands. Everything else happens in the backend.",
-  "windows": ["popover", "settings", "mini"],
+  "windows": ["popover", "settings"],
   "permissions": [
     "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "core:window:allow-start-dragging"
+    "core:event:allow-unlisten"
   ]
 }

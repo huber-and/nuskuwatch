@@ -73,8 +73,6 @@ export interface Settings {
   kubectl: string;
   kubeconfig: string;
   nabuedit: string;
-  mini: boolean;
-  miniOnTop: boolean;
 }
 
 export interface Grafana {
@@ -173,7 +171,6 @@ export interface Backend {
   kube_namespaces: [KubeTools & { context: string }, string[]];
   kube_workloads: [KubeTools & { context: string; namespace: string }, Detail[]];
   show_settings: [void, void];
-  show_popover: [void, void];
   hide_popover: [void, void];
   resize_popover: [{ height: number }, void];
 }
@@ -197,5 +194,5 @@ export async function on<K extends keyof Events>(event: K, handler: (payload: Ev
 export const BACKEND_COMMANDS = Object.keys({
   language: 1, status: 1, check_now: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
   try_entry: 1, open_link: 1, open_log: 1, log_problem: 1, kube_contexts: 1, kube_namespaces: 1, kube_workloads: 1,
-  show_settings: 1, show_popover: 1, hide_popover: 1, resize_popover: 1,
+  show_settings: 1, hide_popover: 1, resize_popover: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

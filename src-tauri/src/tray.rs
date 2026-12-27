@@ -52,7 +52,6 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn menu(app: &AppHandle, muted: bool) -> tauri::Result<Menu<Wry>> {
-    let mini = app.state::<Monitoring>().config().settings.mini;
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let tick = |id: &str, text: &str, on: bool| {
         CheckMenuItem::with_id(app, id, text, true, on, None::<&str>)
@@ -68,7 +67,6 @@ fn menu(app: &AppHandle, muted: bool) -> tauri::Result<Menu<Wry>> {
                 t("Meldungen 1 Stunde stumm", "Mute notifications for 1 hour"),
                 muted,
             )?,
-            &tick("mini", t("Mini-Fenster", "Mini window"), mini)?,
             &PredefinedMenuItem::separator(app)?,
             &item("settings", t("Einstellungen …", "Settings …"))?,
             &item("quit", t("NuskuWatch beenden", "Quit NuskuWatch"))?,
@@ -85,13 +83,6 @@ fn choose(app: &AppHandle, id: &str) {
             let muted = monitor.status().muted_until.is_some();
             monitor.mute((!muted).then(|| now() + HOUR));
             publish(app);
-        }
-        "mini" => {
-            let mut config = monitor.config();
-            config.settings.mini = !config.settings.mini;
-            if let Err(error) = crate::store(app, config) {
-                eprintln!("nuskuwatch: {error}");
-            }
         }
         "settings" => {
             let _ = windows::show_settings(app);

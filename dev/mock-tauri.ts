@@ -55,7 +55,7 @@ export const mock = {
   } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, kubectl: '', kubeconfig: '', nabuedit: '', mini: false, miniOnTop: true },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, kubectl: '', kubeconfig: '', nabuedit: '' },
     grafana: [{ id: 'g', name: 'Grafana', url: 'https://grafana.example.com' }],
     entries: [
       { id: 'a', name: 'Portal', group: 'Test', paused: false, link: '', check: { type: 'http', url: 'https://test.example.com', head: false, status: '', contains: '', jsonPath: 'status', jsonValue: 'UP', slowMs: 0, auth: 'bearer', user: '' } },
@@ -91,7 +91,6 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   kube_namespaces: () => ['default', 'shop'],
   kube_workloads: () => [detail('api', 'ok', '2/2', { workload: 'deployment/api' }), detail('db', 'ok', '3/3', { workload: 'statefulset/db' })],
   show_settings: () => undefined,
-  show_popover: () => undefined,
   hide_popover: () => undefined,
   resize_popover: () => undefined,
 };

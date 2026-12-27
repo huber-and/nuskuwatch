@@ -21,15 +21,14 @@ import { beforeEach, expect, test, vi } from 'vitest';
 type Mock = typeof import('../dev/mock-tauri').mock;
 
 /** Loads a page as its HTML file does, with the stand-in for the backend. */
-async function open(page: 'popover' | 'settings' | 'mini', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
+async function open(page: 'popover' | 'settings', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
   vi.resetModules();
   document.body.className = page;
   document.body.innerHTML = '<main id="content"></main>';
   const { mock } = await import('../dev/mock-tauri');
   prepare(mock);
   if (page === 'popover') await import('../src/popover/start');
-  else if (page === 'settings') await import('../src/settings/start');
-  else await import('../src/mini/start');
+  else await import('../src/settings/start');
   return mock;
 }
 
@@ -75,11 +74,6 @@ test('the popover follows the status and says why there is no log', async () => 
 test('the pages speak English', async () => {
   await open('popover', (it) => (it.language = 'en'));
   expect(text()).toContain('2 of 6 need attention');
-});
-
-test('the mini window shows groups and only their problems', async () => {
-  await open('mini');
-  expect([...document.querySelectorAll('.name')].map((it) => it.textContent)).toEqual(['Prod', 'Shop', 'Test', 'Zertifikat']);
 });
 
 test('an entry keeps its fields, and the dialog stays open when saving fails', async () => {

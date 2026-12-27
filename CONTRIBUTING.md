@@ -8,7 +8,7 @@ issue first. Never attach real tokens or kubeconfig files.
 | Folder | What it holds |
 | :--- | :--- |
 | `src-tauri` | the checks, the schedule, the icon and the windows, in Rust |
-| `src` | the pages: `popover`, `mini` and `settings` |
+| `src` | the pages: `popover` and `settings` |
 | `dev` | the stand-in for the backend, also used by the tests |
 | `test` | tests of the pages |
 

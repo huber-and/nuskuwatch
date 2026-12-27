@@ -52,8 +52,6 @@ pub struct Settings {
     pub kubectl: String,
     pub kubeconfig: String,
     pub nabuedit: String,
-    pub mini: bool,
-    pub mini_on_top: bool,
 }
 
 impl Default for Settings {
@@ -66,8 +64,6 @@ impl Default for Settings {
             kubectl: String::new(),
             kubeconfig: String::new(),
             nabuedit: String::new(),
-            mini: false,
-            mini_on_top: true,
         }
     }
 }

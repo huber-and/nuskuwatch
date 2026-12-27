@@ -228,8 +228,6 @@ function generalPanel(): HTMLElement[] {
   fields.number('failures', t('Fehlversuche bis zur Störung', 'Failures until something is down'), settings.failures, 1, 20);
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
   fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), view.autostart);
-  fields.tick('mini', t('Mini-Fenster zeigen', 'Show the mini window'), settings.mini);
-  fields.tick('miniOnTop', t('Mini-Fenster immer im Vordergrund', 'Keep the mini window on top'), settings.miniOnTop);
   fields.text('kubectl', 'kubectl', settings.kubectl, { placeholder: found });
   fields.text('kubeconfig', 'kubeconfig', settings.kubeconfig, { placeholder: '~/.kube/config' });
   fields.text('nabuedit', 'NabuEdit', settings.nabuedit, { placeholder: found });
@@ -251,8 +249,6 @@ function generalPanel(): HTMLElement[] {
           kubectl: fields.value('kubectl'),
           kubeconfig: fields.value('kubeconfig'),
           nabuedit: fields.value('nabuedit'),
-          mini: fields.ticked('mini'),
-          miniOnTop: fields.ticked('miniOnTop'),
         },
       });
       if ((await call('language')) !== locale()) location.reload();

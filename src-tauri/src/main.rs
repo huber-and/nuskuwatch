@@ -79,7 +79,7 @@ pub fn publish(app: &AppHandle) {
 }
 
 /// Writes the configuration and puts it to use.
-pub fn store(app: &AppHandle, config: Config) -> Result<(), String> {
+fn store(app: &AppHandle, config: Config) -> Result<(), String> {
     let monitor = app.state::<Monitoring>();
     if let Some(problem) = monitor.problem() {
         return Err(t(
@@ -94,10 +94,8 @@ pub fn store(app: &AppHandle, config: Config) -> Result<(), String> {
 }
 
 fn apply(app: &AppHandle, config: Config) {
-    let settings = config.settings.clone();
-    choose_language(&settings.language);
+    choose_language(&config.settings.language);
     app.state::<Monitoring>().replace(config);
-    let _ = windows::update_mini(app, settings.mini, settings.mini_on_top);
     tray::refresh_menu(app);
     publish(app);
     let _ = app.emit("config", ());
@@ -311,11 +309,6 @@ fn show_settings(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_popover(app: AppHandle) {
-    windows::show_popover(&app);
-}
-
-#[tauri::command]
 fn hide_popover(app: AppHandle) {
     windows::hide_popover(&app);
 }
@@ -373,7 +366,6 @@ fn main() {
             kube_namespaces,
             kube_workloads,
             show_settings,
-            show_popover,
             hide_popover,
             resize_popover
         ])
@@ -401,7 +393,6 @@ fn main() {
             let handle = app.handle();
             windows::create_popover(handle)?;
             tray::create(handle)?;
-            windows::update_mini(handle, settings.mini, settings.mini_on_top)?;
             if first_start || broken {
                 windows::show_settings(handle)?;
             }

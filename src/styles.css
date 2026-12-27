@@ -94,13 +94,6 @@ button.sure { border-color: var(--down); color: var(--down); }
 @keyframes pulse { to { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .busy { animation: none; opacity: 0.5; } }
 
-/* Mini window */
-.mini { height: 100vh; padding: 6px 9px; overflow: auto; background: var(--chrome); border: 1px solid var(--border); cursor: default; }
-.mini .group, .mini .problem { display: flex; align-items: center; gap: 7px; padding: 2px 0; }
-.mini .group { font-weight: 600; }
-.mini .problem { padding-left: 21px; }
-.mini .problem .lamp { width: 11px; height: 11px; }
-
 /* Settings */
 .settings { height: 100vh; }
 .settings #content { height: 100%; }

@@ -12,7 +12,6 @@ a click shows what is behind it.
 - **Grafana.** The state of the alert rules Grafana manages, filtered by folder and label.
 - **Logs.** A button opens the log of a workload, or a local log file, in
   [NabuEdit](https://github.com/huber-and/nabuedit), at the moment the trouble began.
-- **Mini window.** A small window to put anywhere, with a light for each group and the current problems.
 - **Notifications** when something fails and when it recovers. They can be muted for an hour.
 
 Built with [Tauri 2](https://tauri.app). The user interface is in German or English.
@@ -43,7 +42,7 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 ## Using it
 
 - **Click** the icon for the list, with problems first. A click on an entry opens its address.
-- **Right-click** it to check now, mute notifications, show the mini window, open the settings or quit.
+- **Right-click** it to check now, mute notifications, open the settings or quit.
 - In the settings, *Test* tries an entry before you save it.
 
 ## Good to know
