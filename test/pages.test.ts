@@ -1,0 +1,139 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+import { beforeEach, expect, test, vi } from 'vitest';
+
+type Mock = typeof import('../dev/mock-tauri').mock;
+
+/** Loads a page as its HTML file does, with the stand-in for the backend. */
+async function open(page: 'popover' | 'settings' | 'mini', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
+  vi.resetModules();
+  document.body.className = page;
+  document.body.innerHTML = '<main id="content"></main>';
+  const { mock } = await import('../dev/mock-tauri');
+  prepare(mock);
+  if (page === 'popover') await import('../src/popover/start');
+  else if (page === 'settings') await import('../src/settings/start');
+  else await import('../src/mini/start');
+  return mock;
+}
+
+const text = () => document.getElementById('content')!.textContent!;
+const button = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll('button')].find((it) => it.textContent === name || it.title === name)!;
+const called = (mock: Mock, command: string) => mock.calls.filter(([name]) => name === command).map(([, args]) => args);
+const field = (name: string) => document.querySelector<HTMLInputElement>(`dialog [name="${name}"]`)!;
+
+beforeEach(() => {
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function (value?: string) {
+    if (value !== undefined) this.returnValue = value;
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+});
+
+test('the popover lists problems first and opens links and logs', async () => {
+  const mock = await open('popover');
+  const names = [...document.querySelectorAll('.line .name')].map((it) => it.textContent);
+  expect(names).toEqual(['Shop', 'Portal Prod', 'Alarme', 'Alte Datenbank', 'Zertifikat', 'Portal']);
+  expect(text()).toContain('2 von 6 auffällig');
+  button('Portal').click();
+  expect(called(mock, 'open_link')).toEqual([{ id: 'Portal', detail: null }]);
+  // The list is sorted, the index is not.
+  const db = [...document.querySelectorAll('li')].find((it) => it.textContent!.includes('db'))!;
+  button('Log', db).click();
+  expect(called(mock, 'open_log')).toEqual([{ id: 'Shop', detail: 2 }]);
+});
+
+test('the popover follows the status and says why there is no log', async () => {
+  const mock = await open('popover', (it) => (it.logProblem = 'NabuEdit not found'));
+  await vi.waitFor(() => expect(button('Log').disabled).toBe(true));
+  expect(button('Log').title).toBe('NabuEdit not found');
+  await mock.show({ entries: [], overall: 'paused' });
+  expect(text()).toContain('Noch nichts zu überwachen');
+  await mock.show({ problem: 'line 3' });
+  expect(text()).toContain('line 3');
+});
+
+test('the pages speak English', async () => {
+  await open('popover', (it) => (it.language = 'en'));
+  expect(text()).toContain('2 of 6 need attention');
+});
+
+test('the mini window shows groups and only their problems', async () => {
+  await open('mini');
+  expect([...document.querySelectorAll('.name')].map((it) => it.textContent)).toEqual(['Prod', 'Shop', 'Test', 'Zertifikat']);
+});
+
+test('an entry keeps its fields, and the dialog stays open when saving fails', async () => {
+  const mock = await open('settings', (it) => (it.refusal = 'no space'));
+  const before = structuredClone(mock.config.entries[0]);
+  button('Bearbeiten …').click();
+  expect(field('jsonValue').value).toBe('UP');
+  expect(field('secret').placeholder).toBe('unverändert');
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(document.querySelector('dialog .error')!.textContent).toBe('no space'));
+  mock.refusal = undefined;
+  field('secret').value = 'new';
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  expect(mock.config.entries[0]).toEqual(before);
+  expect(called(mock, 'save_config').at(-1)).toMatchObject({ secrets: { 'check:a': 'new' } });
+});
+
+test('a new entry can be tried before it is stored', async () => {
+  const mock = await open('settings');
+  document.querySelector<HTMLSelectElement>('.bar select')!.value = 'grafana';
+  button('Hinzufügen …').click();
+  await vi.waitFor(() => expect(field('name')).toBeTruthy());
+  field('name').value = 'Alarme';
+  field('labels').value = 'team=a';
+  button('Testen').click();
+  await vi.waitFor(() => expect(document.querySelector('.outcome')!.textContent).toContain('HTTP 200 (42 ms)'));
+  const [trial] = called(mock, 'try_entry') as Array<{ entry: unknown }>;
+  expect(trial!.entry).toMatchObject({ name: 'Alarme', group: 'Prod', check: { type: 'grafana', instance: 'g', labels: { team: 'a' } } });
+  expect(called(mock, 'save_config')).toEqual([]);
+});
+
+test('workloads are chosen from the cluster', async () => {
+  const mock = await open('settings');
+  button('Bearbeiten …', document.querySelectorAll('.items li')[1]!).click();
+  button('Workloads auswählen …').click();
+  await vi.waitFor(() => expect(document.querySelectorAll('.choices input')).toHaveLength(3));
+  document.querySelector<HTMLInputElement>('.choices input')!.click();
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  expect(mock.config.entries[1]!.check).toMatchObject({ names: ['deployment/web', 'deployment/api'] });
+});
+
+test('deleting asks first', async () => {
+  const mock = await open('settings');
+  button('Portal löschen').click();
+  expect(mock.config.entries).toHaveLength(2);
+  button('Portal löschen').click();
+  await vi.waitFor(() => expect(mock.config.entries).toHaveLength(1));
+});
+
+test('a broken file is shown and left alone', async () => {
+  const mock = await open('settings', (it) => (it.problem = 'expected value at line 1'));
+  expect(text()).toContain('expected value at line 1');
+  expect(document.querySelector('nav')).toBeNull();
+  expect(called(mock, 'save_config')).toEqual([]);
+});

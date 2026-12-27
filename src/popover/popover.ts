@@ -1,0 +1,200 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+import { t } from '../core/i18n';
+import { duration, grouped, isProblem, STATE_LABELS, timeOfDay } from '../core/states';
+import { call, on, type Detail, type EntryStatus, type Status } from '../platform/backend';
+import { element } from '../ui/dom';
+import { lamp } from '../ui/lamp';
+
+const content = document.getElementById('content')!;
+const head = element('header');
+const list = element('div', 'list');
+const notice = element('div', 'notice');
+notice.setAttribute('role', 'alert');
+notice.hidden = true;
+content.append(head, notice, list);
+
+/** Entries whose details the user has opened or closed. The others show them while something is wrong. */
+const toggled = new Map<string, boolean>();
+let status: Status;
+let logProblem: string | null = null;
+
+function button(text: string, title: string, action: () => unknown): HTMLButtonElement {
+  const node = element('button', '', text);
+  node.type = 'button';
+  node.title = title;
+  node.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void run(action);
+  });
+  return node;
+}
+
+async function run(action: () => unknown): Promise<void> {
+  notice.hidden = true;
+  try {
+    await action();
+  } catch (error) {
+    notice.textContent = String(error);
+    notice.hidden = false;
+  }
+  fit();
+}
+
+function render(): void {
+  const { entries, mutedUntil, problem, overall } = status;
+  const problems = entries.filter((entry) => isProblem(entry.state)).length;
+  const title = problems
+    ? t(`${problems} von ${entries.length} auffällig`, `${problems} of ${entries.length} need attention`)
+    : entries.length ? t('Alles in Ordnung', 'All is well') : 'NuskuWatch';
+  const mute = mutedUntil
+    ? button(t(`Stumm bis ${timeOfDay(mutedUntil)}`, `Muted until ${timeOfDay(mutedUntil)}`), t('Meldungen wieder zeigen', 'Show notifications again'), () => call('mute', { until: null }))
+    : undefined;
+  head.replaceChildren(
+    lamp(overall), element('h1', '', title), ...(mute ? [mute] : []),
+    button(t('Prüfen', 'Check'), t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null })),
+    button('⚙', t('Einstellungen', 'Settings'), () => call('show_settings')),
+  );
+
+  const focused = document.activeElement?.closest<HTMLElement>('[data-id]')?.dataset.id;
+  if (problem) {
+    const text = t('Die Konfiguration ist ungültig: ', 'The configuration is invalid: ') + problem;
+    list.replaceChildren(element('p', 'empty', text));
+  } else if (!entries.length) {
+    list.replaceChildren(element('p', 'empty', t('Noch nichts zu überwachen. Einträge legst du in den Einstellungen an.', 'Nothing to watch yet. Add entries in the settings.')));
+  } else {
+    list.replaceChildren(...grouped(entries).map((group) => {
+      const section = element('section');
+      if (group.name) section.append(element('h2', '', group.name));
+      section.append(...group.entries.map(row));
+      return section;
+    }));
+  }
+  if (focused) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"] .name`)?.focus();
+  fit();
+}
+
+function row(entry: EntryStatus): HTMLElement {
+  const { id, outcome } = entry;
+  const node = element('article', entry.state);
+  node.dataset.id = id;
+  const line = element('div', 'line');
+  // A button only where a click does something.
+  const name = entry.link ? button(entry.name, t(`${entry.link} öffnen`, `Open ${entry.link}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
+  name.classList.add('name');
+  line.append(lamp(entry.state), name);
+  if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
+  if (entry.hasLog) line.append(logButton(id, null));
+  const again = button('↻', t('Jetzt prüfen', 'Check now'), () => call('check_now', { id }));
+  again.classList.toggle('busy', entry.checking);
+  again.setAttribute('aria-label', again.title);
+  if (entry.state !== 'paused') line.append(again);
+  node.append(line);
+
+  const message = element('div', 'message', describe(entry));
+  node.append(message);
+  const details = outcome?.details ?? [];
+  // A single one says nothing that the entry does not say itself, except for its link.
+  if (details.length > 1 || details[0]?.link) {
+    const open = toggled.get(id) ?? isProblem(entry.state);
+    const toggle = button(open ? '▾' : '▸', open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), () => {
+      toggled.set(id, !open);
+      render();
+    });
+    toggle.className = 'toggle';
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', toggle.title);
+    message.prepend(toggle);
+    if (open) node.append(detailList(entry, details));
+  }
+  return node;
+}
+
+function detailList(entry: EntryStatus, details: readonly Detail[]): HTMLElement {
+  const items = element('ul');
+  const sorted = details.map((detail, index) => ({ detail, index }));
+  sorted.sort((a, b) => Number(isProblem(b.detail.state)) - Number(isProblem(a.detail.state)));
+  for (const { detail, index } of sorted) {
+    const item = element('li');
+    const name = detail.link ? button(detail.name, t('In Grafana öffnen', 'Open in Grafana'), () => call('open_link', { id: entry.id, detail: index })) : element('span', '', detail.name);
+    name.classList.add('name');
+    item.append(lamp(detail.state), name, element('span', 'latency', detail.message));
+    if (detail.workload) item.append(logButton(entry.id, index));
+    items.append(item);
+  }
+  return items;
+}
+
+function logButton(id: string, detail: number | null): HTMLButtonElement {
+  const node = button('Log', logProblem ?? t('Log in NabuEdit zeigen', 'Show the log in NabuEdit'), async () => {
+    node.disabled = true;
+    try {
+      await call('open_log', { id, detail });
+    } finally {
+      node.disabled = false;
+    }
+  });
+  node.disabled = logProblem !== null;
+  return node;
+}
+
+function describe(entry: EntryStatus): string {
+  if (entry.state === 'paused') return STATE_LABELS.paused;
+  if (!entry.outcome) return entry.checking ? t('Wird geprüft …', 'Checking …') : t('Noch nicht geprüft', 'Not checked yet');
+  const parts = [entry.outcome.message];
+  if (entry.unconfirmed) parts.push(t('wird noch einmal geprüft', 'will be checked again'));
+  else parts.push(t(`seit ${duration(Date.now() - entry.since)}`, `for ${duration(Date.now() - entry.since)}`));
+  return parts.join(' · ');
+}
+
+let height = 0;
+
+/** The window is as high as its content, up to a limit that the backend sets. */
+function fit(): void {
+  const wanted = Math.ceil(head.offsetHeight + (notice.hidden ? 0 : notice.offsetHeight) + list.scrollHeight);
+  if (wanted === height) return;
+  height = wanted;
+  void call('resize_popover', { height });
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') void call('hide_popover');
+});
+
+async function lookForNabuEdit(): Promise<void> {
+  const problem = await call('log_problem');
+  if (problem === logProblem) return;
+  logProblem = problem;
+  render();
+}
+
+await on('status', (next) => {
+  status = next;
+  render();
+});
+await on('config', () => void lookForNabuEdit());
+status = await call('status');
+render();
+await lookForNabuEdit();
+window.addEventListener('focus', () => {
+  render();
+  void lookForNabuEdit();
+});
+// Keeps "for 5 min" current.
+setInterval(() => document.hasFocus() && render(), 10_000);
