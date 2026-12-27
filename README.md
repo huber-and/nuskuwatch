@@ -1,4 +1,4 @@
-<img src="docs/icon.svg" width="96" alt="NuskuWatch logo: a burning oil lamp">
+<img src="docs/icon.svg" width="96" alt="NuskuWatch logo: a shield with a flame">
 
 # NuskuWatch
 
@@ -20,7 +20,7 @@ Built with [Tauri 2](https://tauri.app). The user interface is in German or Engl
 ## Where the name comes from
 
 **NuskuWatch** is named after **Nusku**, the Mesopotamian god of light and fire, who keeps watch at night. His symbol is the
-**lamp**. It became the logo.
+**lamp**. Its flame, on the shield of a guard, became the logo.
 
 ## Made with Claude Code
 
