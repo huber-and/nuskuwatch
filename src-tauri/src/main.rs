@@ -411,7 +411,12 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while starting NuskuWatch");
-    app.run(|_, event| {
+    app.run(|_app, event| {
+        // Opened again, such as from Spotlight. The icon may be hidden for lack of space.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            windows::show_popover(_app);
+        }
         // The icon stays when the last window is closed. Quitting has a code.
         if let RunEvent::ExitRequested {
             code: None, api, ..
