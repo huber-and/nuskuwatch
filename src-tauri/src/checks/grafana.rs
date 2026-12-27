@@ -214,33 +214,45 @@ pub fn judge(
 impl Rule {
     /// Nothing for a rule that is quiet.
     fn judge(&self, firing: Firing) -> Option<(State, String)> {
+        let trouble = self.trouble();
+        // First, because one server can be on fire while another one of the same rule gives no data.
+        if self.state == "firing" {
+            let text = t("Alarm ausgelöst", "Firing").to_string();
+            let text = trouble.map_or(text.clone(), |it| format!("{text} · {it}"));
+            return Some((self.severity(firing), text));
+        }
+        if let Some(trouble) = trouble {
+            return Some((State::Unknown, trouble));
+        }
+        let pending = self.state == "pending";
+        pending.then(|| (State::Warning, t("Alarm steht an", "Pending").into()))
+    }
+
+    fn severity(&self, firing: Firing) -> State {
+        match firing {
+            Firing::Down => State::Down,
+            Firing::Warning => State::Warning,
+            Firing::Severity => {
+                let severity = self.labels.get("severity").map(|it| it.to_lowercase());
+                match severity.as_deref() {
+                    Some("warning" | "warn" | "info" | "low" | "minor") => State::Warning,
+                    _ => State::Down,
+                }
+            }
+        }
+    }
+
+    /// Why Grafana could not evaluate the rule, or not for everything.
+    fn trouble(&self) -> Option<String> {
         match self.health.as_str() {
             "error" | "err" => {
                 let error = self.error.lines().next().unwrap_or_default();
                 let error: String = error.chars().take(120).collect();
                 let text = t("Auswertung fehlgeschlagen", "Evaluation failed");
                 let separator = if error.is_empty() { "" } else { ": " };
-                return Some((State::Unknown, format!("{text}{separator}{error}")));
+                Some(format!("{text}{separator}{error}"))
             }
-            "nodata" => return Some((State::Unknown, t("Keine Daten", "No data").into())),
-            _ => (),
-        }
-        match self.state.as_str() {
-            "firing" => {
-                let state = match firing {
-                    Firing::Down => State::Down,
-                    Firing::Warning => State::Warning,
-                    Firing::Severity => {
-                        let severity = self.labels.get("severity").map(|it| it.to_lowercase());
-                        match severity.as_deref() {
-                            Some("warning" | "warn" | "info" | "low" | "minor") => State::Warning,
-                            _ => State::Down,
-                        }
-                    }
-                };
-                Some((state, t("Alarm ausgelöst", "Firing").into()))
-            }
-            "pending" => Some((State::Warning, t("Alarm steht an", "Pending").into())),
+            "nodata" => Some(t("Keine Daten", "No data").into()),
             _ => None,
         }
     }
@@ -267,8 +279,10 @@ mod tests {
         {"uid":"r4","name":"Off","state":"firing","health":"ok","isPaused":true},
         {"name":"record","health":"ok","type":"recording"}]},
       {"name":"h","file":"Test","rules":[
-        {"uid":"r5","name":"Query","state":"firing","health":"error","lastError":"bad gateway\nmore"},
-        {"uid":"r6","name":"Gone","state":"firing","health":"nodata","labels":null}]}]}}"#;
+        {"uid":"r5","name":"Query","state":"inactive","health":"error","lastError":"bad gateway\nmore"},
+        {"uid":"r6","name":"Gone","state":"inactive","health":"nodata","labels":null}]},
+      {"name":"i","file":"Mixed","rules":[
+        {"uid":"r7","name":"Servers","state":"firing","health":"nodata"}]}]}}"#;
 
     fn instance(url: &str) -> Grafana {
         Grafana {
@@ -307,6 +321,9 @@ mod tests {
         let test = judged(&["Test"], &[], Firing::Down);
         assert_eq!(test.state, State::Unknown);
         assert_eq!(test.details[0].message, "Evaluation failed: bad gateway");
+        let mixed = judged(&["Mixed"], &[], Firing::Down);
+        assert_eq!(mixed.state, State::Down);
+        assert_eq!(mixed.details[0].message, "Firing · No data");
     }
 
     #[test]
@@ -323,7 +340,7 @@ mod tests {
             ("403 X", String::new()),
         ]);
         let instance = instance(&format!("{url}/"));
-        assert_eq!(fetch(&instance, Some("abc")).await.unwrap().len(), 5);
+        assert_eq!(fetch(&instance, Some("abc")).await.unwrap().len(), 6);
         let request = requests.recv().unwrap();
         assert!(request.starts_with("GET /api/prometheus/grafana/api/v1/rules "));
         assert!(request.contains("Bearer abc"));

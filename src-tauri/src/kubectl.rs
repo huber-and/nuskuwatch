@@ -23,13 +23,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use reqwest::Url;
 use serde_json::{json, Value};
 
 use crate::lang::t;
 use crate::process::{self, expand_home};
 
-/// Longer than the server gets. Whatever takes this long waits for the user to sign in.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than a server that answers needs for the three lists. Then kubectl waits for the user or for a dead server.
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Apps started from the Finder do not get the `PATH` of the shell.
 const USUAL_FOLDERS: [&str; 8] = [
@@ -45,7 +46,7 @@ const USUAL_FOLDERS: [&str; 8] = [
 
 #[derive(Debug, PartialEq)]
 pub enum Problem {
-    /// Nobody is signed in. Asking again could open one browser window after another.
+    /// Probably nobody is signed in. Asking again could open one browser window after another.
     SignIn(String),
     Other(String),
 }
@@ -73,6 +74,22 @@ impl Kubectl {
         contexts_in(&self.run(&args).map_err(Problem::text)?)
     }
 
+    /// The address of the server behind a context. None if a proxy leads to it.
+    pub fn server(&self, context: &str) -> Option<Url> {
+        let args = ["config", "view", "--minify", "--output=json"].map(String::from);
+        let context = format!("--context={context}");
+        let config = self.run(&[&args[..], &[context]].concat()).ok()?;
+        let config: Value = serde_json::from_str(&config).ok()?;
+        let cluster = &config["clusters"][0]["cluster"];
+        if cluster["proxy-url"]
+            .as_str()
+            .is_some_and(|it| !it.is_empty())
+        {
+            return None;
+        }
+        Url::parse(cluster["server"].as_str()?).ok()
+    }
+
     pub fn namespaces(&self, context: &str) -> Result<Vec<String>, String> {
         let table = self
             .run(&reading(context, None, "namespaces", "--no-headers"))
@@ -94,7 +111,7 @@ impl Kubectl {
 
     fn run(&self, args: &[String]) -> Result<String, Problem> {
         let command = self.command(args).map_err(Problem::Other)?;
-        let finished = process::run(command, TIMEOUT)
+        let finished = process::run_with_helpers(command, TIMEOUT)
             .map_err(|error| Problem::Other(format!("kubectl: {error}")))?;
         let Some(finished) = finished else {
             return Err(Problem::SignIn(
@@ -145,7 +162,7 @@ fn reading(context: &str, namespace: Option<&str>, what: &str, output: &str) -> 
     let mut args = vec!["get".into(), what.into(), output.into()];
     args.push(format!("--context={context}"));
     args.extend(namespace.map(|namespace| format!("--namespace={namespace}")));
-    args.push("--request-timeout=20s".into());
+    args.push("--request-timeout=10s".into());
     args
 }
 
@@ -294,7 +311,7 @@ pub mod tests {
     fn passes_context_namespace_and_path() {
         let kubectl = script(
             "args",
-            r#"[ "$*" = "get pods --output=json --context=my ctx --namespace=shop --request-timeout=20s" ] || exit 1
+            r#"[ "$*" = "get pods --output=json --context=my ctx --namespace=shop --request-timeout=10s" ] || exit 1
 case "$PATH" in */opt/homebrew/bin*) echo '{"items":[1]}';; esac"#,
         );
         assert_eq!(kubectl.list("my ctx", "shop", "pods").unwrap(), [json!(1)]);

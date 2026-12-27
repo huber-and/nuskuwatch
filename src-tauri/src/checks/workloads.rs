@@ -18,6 +18,7 @@
 
 use serde_json::Value;
 
+use super::{tcp, tls};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
 use crate::state::{Detail, Outcome, State};
@@ -32,6 +33,32 @@ pub fn fetch(kubectl: &Kubectl, context: &str, namespace: &str) -> Result<Vec<De
         .collect();
     workloads.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(workloads)
+}
+
+/// Whether the server of a context can be reached. If not, a missing sign-in is not what is wrong.
+pub async fn answers(kubectl: &Kubectl, context: &str) -> bool {
+    // kubectl takes these into account, a direct connection does not.
+    if ["HTTPS_PROXY", "https_proxy"]
+        .map(std::env::var_os)
+        .iter()
+        .any(Option::is_some)
+    {
+        return true;
+    }
+    let (kubectl, context) = (kubectl.clone(), context.to_string());
+    let server = tauri::async_runtime::spawn_blocking(move || kubectl.server(&context)).await;
+    let Ok(Some(server)) = server else {
+        // Nothing is known about it. Better no login windows then.
+        return true;
+    };
+    let host = server.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = server.port_or_known_default().unwrap_or(443);
+    if server.scheme() == "https" {
+        tls::answers(host, port).await
+    } else {
+        tcp::connect(host, port).await.is_ok()
+    }
 }
 
 fn workload(item: &Value) -> Detail {

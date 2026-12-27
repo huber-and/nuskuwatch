@@ -2,7 +2,11 @@
 
 ## Reporting a Vulnerability
 
-Please report security issues **privately** to the maintainer, not as a public issue. Leave real secrets out of the report.
+Please report security issues **privately**, not as a public issue:
+
+> **[Report a vulnerability](https://github.com/huber-and/nuskuwatch/security/advisories/new)**
+
+Only the maintainer sees the report. Leave real secrets out of it.
 Only the latest version is supported. This is a project of a single maintainer without a support commitment.
 
 ## Threat Model
@@ -11,7 +15,8 @@ NuskuWatch is a local app. It opens no port and has no server. What needs protec
 and the clusters the user can reach.
 
 **Secrets.** Tokens and passwords are kept in the keychain of the system. They are never written to the configuration and never handed
-back to the pages. A secret belongs to the server it was entered for: if the address changes to another one, it is not sent there.
+back to the pages. A secret is stored under the server it was entered for: if the address changes to another one, in the settings or
+in the file, it is not sent there.
 
 **Foreign content.** The pages show messages of servers, clusters and Grafana. None of it may run as code. The content security policy
 only allows scripts of the app itself.
@@ -20,7 +25,7 @@ only allows scripts of the app itself.
 single arguments. `kubectl` is only used to read. Any other use is a security issue.
 
 **Certificates.** The TLS check also reads certificates that are not trusted, to say what is wrong with them. No data is sent over
-that connection. All other connections check the certificate.
+that connection. The same goes for the look whether a cluster answers at all. All other connections check the certificate.
 
 **Updates.** The app only installs updates that carry a valid signature, and only when the user agrees. A way to make it install
 anything else is a security issue.

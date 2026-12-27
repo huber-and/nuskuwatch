@@ -24,7 +24,7 @@ use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::checks::{grafana, http, loki, ping, tcp, tls, workloads};
-use crate::config::{Auth, Check, Config, Entry, Grafana, Log};
+use crate::config::{origin, Auth, Check, Config, Entry, Grafana, Log};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
 use crate::notify::Notices;
@@ -61,15 +61,42 @@ struct Inner {
     logs: HashMap<String, Reading>,
     notices: Notices,
     last_look: i64,
+    /// Counts the checks that were started.
+    runs: u64,
 }
 
 /// Something that is asked once for all entries that need it: a namespace, a Grafana, or just one server.
 #[derive(Clone, Debug, Default)]
 struct Source {
     due: i64,
-    running: bool,
+    /// The check that is under way. The result of any other one is out of date.
+    run: Option<u64>,
+    /// The user asked for another look while one was under way.
+    again: bool,
     /// Waits for the user to sign in.
     blocked: bool,
+    /// The server gave no answer when kubectl wanted a sign-in.
+    unreachable: bool,
+}
+
+/// What a check found out about its source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Access {
+    Open,
+    /// To be left alone until the user has signed in.
+    Blocked,
+    /// To be left alone until its server answers. kubectl could open a login window every time.
+    Unreachable,
+}
+
+/// One look at a source, for all entries that need it.
+struct Job {
+    run: u64,
+    key: String,
+    entries: Vec<Entry>,
+    context: Context,
+    /// Whether the server gave no answer the last time.
+    unreachable: bool,
 }
 
 /// How far the log of an entry was read.
@@ -188,6 +215,7 @@ impl Monitor {
             let source = inner.sources.entry(key).or_default();
             source.due = 0;
             source.blocked = false;
+            source.again = source.run.is_some();
         }
         drop(inner);
         self.wake.notify_one();
@@ -265,12 +293,14 @@ impl Monitor {
             for (title, text) in &messages {
                 tell(title, text);
             }
-            for (key, entries, context) in due {
+            for job in due {
                 let (monitor, publish) = (self.clone(), publish.clone());
                 tauri::async_runtime::spawn(async move {
                     publish();
-                    let (outcomes, blocked) = monitor.ask(&entries, &context).await;
-                    monitor.finish(&key, entries, outcomes, blocked, now());
+                    let (outcomes, access) = monitor
+                        .ask(&job.entries, &job.context, job.unreachable)
+                        .await;
+                    monitor.finish(job, outcomes, access, now());
                     publish();
                 });
             }
@@ -279,11 +309,17 @@ impl Monitor {
     }
 
     /// The sources whose time has come, each with its entries. They count as running from here on.
-    #[allow(clippy::type_complexity)]
-    fn look(&self, now: i64) -> (Vec<(String, Vec<Entry>, Context)>, Vec<(String, String)>) {
+    fn look(&self, now: i64) -> (Vec<Job>, Vec<(String, String)>) {
         let mut inner = self.inner.lock().unwrap();
         let slept = inner.last_look > 0 && now - inner.last_look > SLEPT;
+        let set_back = inner.last_look - now > SLEPT;
         inner.last_look = now;
+        if set_back {
+            // Otherwise nothing would happen until the clock is where it was before.
+            for source in inner.sources.values_mut() {
+                source.due = source.due.min(now);
+            }
+        }
         if slept {
             for track in inner.tracks.values_mut() {
                 track.forget_failures();
@@ -303,12 +339,21 @@ impl Monitor {
         let context = Context::new(inner.config.clone());
         let mut due = Vec::new();
         for (key, entries) in groups {
+            let run = inner.runs + 1;
             let source = inner.sources.entry(key.clone()).or_default();
-            if source.running || source.blocked || source.due > now {
+            if source.run.is_some() || source.blocked || source.due > now {
                 continue;
             }
-            source.running = true;
-            due.push((key, entries, context.clone()));
+            source.run = Some(run);
+            let unreachable = source.unreachable;
+            inner.runs = run;
+            due.push(Job {
+                run,
+                key,
+                entries,
+                context: context.clone(),
+                unreachable,
+            });
         }
         let mut messages = inner.notices.take(now);
         if !inner.config.settings.notifications {
@@ -317,10 +362,15 @@ impl Monitor {
         (due, messages)
     }
 
-    /// One outcome per entry, and whether the source should be left alone until the user signs in.
-    async fn ask(&self, entries: &[Entry], context: &Context) -> (Vec<Outcome>, bool) {
+    /// One outcome per entry.
+    async fn ask(
+        &self,
+        entries: &[Entry],
+        context: &Context,
+        unreachable: bool,
+    ) -> (Vec<Outcome>, Access) {
         let Some(first) = entries.first() else {
-            return (Vec::new(), false);
+            return (Vec::new(), Access::Open);
         };
         let failed = |error: String| vec![Outcome::new(State::Unknown, error); entries.len()];
         match &first.check {
@@ -331,34 +381,50 @@ impl Monitor {
             } => {
                 let (kubectl, cluster, namespace) =
                     (context.kubectl.clone(), cluster.clone(), namespace.clone());
-                let found =
-                    blocking(move || workloads::fetch(&kubectl, &cluster, &namespace)).await;
+                let no_answer = || {
+                    let text = t(
+                        "Der Cluster ist nicht erreichbar",
+                        "The cluster cannot be reached",
+                    );
+                    (failed(text.into()), Access::Unreachable)
+                };
+                if unreachable && !workloads::answers(&kubectl, &cluster).await {
+                    return no_answer();
+                }
+                let found = {
+                    let (kubectl, cluster) = (kubectl.clone(), cluster.clone());
+                    blocking(move || workloads::fetch(&kubectl, &cluster, &namespace)).await
+                };
                 match found {
                     Ok(found) => {
                         let judge = |entry: &Entry| match &entry.check {
                             Check::Workloads { names, .. } => workloads::judge(&found, names),
                             _ => unreachable!("grouped by source"),
                         };
-                        (entries.iter().map(judge).collect(), false)
+                        (entries.iter().map(judge).collect(), Access::Open)
+                    }
+                    // Such as without the VPN. That passes without the user.
+                    Err(Problem::SignIn(_)) if !workloads::answers(&kubectl, &cluster).await => {
+                        no_answer()
                     }
                     Err(Problem::SignIn(text)) => {
                         let hint = t(
                             "Nach der Anmeldung „Jetzt prüfen“ wählen.",
                             "Choose \"Check now\" after signing in.",
                         );
-                        (failed(format!("{text} – {hint}")), true)
+                        (failed(format!("{text} – {hint}")), Access::Blocked)
                     }
-                    Err(Problem::Other(text)) => (failed(text), false),
+                    Err(Problem::Other(text)) => (failed(text), Access::Open),
                 }
             }
             Check::Grafana { instance, .. } => {
                 let (instance, token) = match self.grafana(instance, context).await {
                     Ok(found) => found,
-                    Err(error) => return (failed(error), false),
+                    Err(error) => return (failed(error), Access::Open),
                 };
                 let rules = match grafana::fetch(instance, token.as_deref()).await {
                     Ok(rules) => rules,
-                    Err(error) => return (failed(error), false),
+                    Err(error) => return (failed(error), Access::Open),
                 };
                 let judge = |entry: &Entry| match &entry.check {
                     Check::Grafana {
@@ -369,37 +435,46 @@ impl Monitor {
                     } => grafana::judge(&rules, instance, folders, labels, *firing),
                     _ => unreachable!("grouped by source"),
                 };
-                (entries.iter().map(judge).collect(), false)
+                (entries.iter().map(judge).collect(), Access::Open)
             }
             Check::Loki(loki) => match self.grafana(&loki.instance, context).await {
                 Ok((instance, token)) => {
                     let since = self.read_to(&first.id);
                     let token = token.as_deref();
                     let outcome = loki::check(loki, instance, token, since, now()).await;
-                    (vec![outcome], false)
+                    (vec![outcome], Access::Open)
                 }
-                Err(error) => (failed(error), false),
+                Err(error) => (failed(error), Access::Open),
             },
             Check::Http(http) => {
                 let secret = if http.auth == Auth::None {
                     Ok(None)
                 } else {
-                    self.secret(format!("check:{}", first.id)).await
+                    self.secret(format!("check:{}", first.id), &http.url).await
                 };
                 match secret {
-                    Ok(secret) => (vec![http::check(http, secret.as_deref()).await], false),
-                    Err(error) => (failed(error), false),
+                    Ok(secret) => (
+                        vec![http::check(http, secret.as_deref()).await],
+                        Access::Open,
+                    ),
+                    Err(error) => (failed(error), Access::Open),
                 }
             }
-            Check::Tcp { host, port } => (vec![tcp::check(host, *port).await], false),
+            Check::Tcp { host, port } => (vec![tcp::check(host, *port).await], Access::Open),
             Check::Tls {
                 host,
                 port,
                 warn_days,
-            } => (vec![tls::check(host, *port, *warn_days).await], false),
+            } => (
+                vec![tls::check(host, *port, *warn_days).await],
+                Access::Open,
+            ),
             Check::Ping { host } => {
                 let host = host.clone();
-                (vec![blocking(move || ping::check(&host)).await], false)
+                (
+                    vec![blocking(move || ping::check(&host)).await],
+                    Access::Open,
+                )
             }
         }
     }
@@ -415,14 +490,14 @@ impl Monitor {
         context: &'a Context,
     ) -> Result<(&'a Grafana, Option<String>), String> {
         let instance = context.config.instance(id).ok_or("Grafana?")?;
-        let token = self.secret(format!("grafana:{id}")).await?;
+        let token = self.secret(format!("grafana:{id}"), &instance.url).await?;
         Ok((instance, token))
     }
 
     /// The system may ask the user first. The other checks must not wait for that.
-    async fn secret(&self, holder: String) -> Result<Option<String>, String> {
-        let secrets = self.secrets.clone();
-        let found = blocking(move || secrets.get(&holder)).await;
+    async fn secret(&self, holder: String, address: &str) -> Result<Option<String>, String> {
+        let (secrets, server) = (self.secrets.clone(), origin(address));
+        let found = blocking(move || secrets.get(&holder, &server)).await;
         found.map_err(|error| {
             t(
                 format!("Kein Zugriff auf den Schlüsselbund: {error}"),
@@ -431,27 +506,20 @@ impl Monitor {
         })
     }
 
-    fn finish(
-        &self,
-        key: &str,
-        entries: Vec<Entry>,
-        outcomes: Vec<Outcome>,
-        blocked: bool,
-        now: i64,
-    ) {
+    fn finish(&self, job: Job, outcomes: Vec<Outcome>, access: Access, now: i64) {
         let mut inner = self.inner.lock().unwrap();
+        // The configuration may have changed while the check was running. Then another one has been started since.
+        let source = inner.sources.get(&job.key);
+        if source.is_none_or(|it| it.run != Some(job.run)) {
+            return;
+        }
         let threshold = inner.config.settings.failures;
         let general = inner.config.settings.interval;
         let mut unconfirmed = false;
         let mut interval = u64::MAX;
-        for (entry, outcome) in entries.into_iter().zip(outcomes) {
-            // The entry may have changed while the check was running.
-            let current = inner.config.entries.iter().find(|it| it.id == entry.id);
-            let Some(current) = current.filter(|it| it.check == entry.check && !it.paused) else {
-                continue;
-            };
-            interval = interval.min(current.interval.unwrap_or(general));
-            let name = current.name.clone();
+        for (entry, outcome) in job.entries.into_iter().zip(outcomes) {
+            interval = interval.min(entry.interval.unwrap_or(general));
+            let name = entry.name;
             let outcome = match outcome.read_to {
                 Some(to) => inner
                     .logs
@@ -469,27 +537,27 @@ impl Monitor {
                 inner.notices.add(notice, &name, &message, now);
             }
         }
-        if interval == u64::MAX {
-            interval = general;
-        }
         let regular = i64::try_from(interval.saturating_mul(1000)).unwrap_or(i64::MAX);
         let wait = if unconfirmed {
             regular.min(RECHECK)
         } else {
             regular
         };
-        // Gone when the configuration changed. Then the next look starts afresh.
-        if let Some(source) = inner.sources.get_mut(key) {
-            source.due = now.saturating_add(wait);
-            source.running = false;
-            source.blocked = blocked;
+        if let Some(source) = inner.sources.get_mut(&job.key) {
+            let again = std::mem::take(&mut source.again);
+            source.due = if again { now } else { now.saturating_add(wait) };
+            source.run = None;
+            source.blocked = access == Access::Blocked && !again;
+            source.unreachable = access == Access::Unreachable;
         }
     }
 
     /// Tries an entry that is not stored yet.
     pub async fn try_out(&self, entry: Entry, config: Config) -> Outcome {
         let context = Context::new(config);
-        let (mut outcomes, _) = self.ask(std::slice::from_ref(&entry), &context).await;
+        let (mut outcomes, _) = self
+            .ask(std::slice::from_ref(&entry), &context, false)
+            .await;
         outcomes.remove(0)
     }
 }
@@ -543,7 +611,7 @@ impl Inner {
             state,
             since: track.map_or(0, |it| it.since),
             checked: track.and_then(|it| it.checked),
-            checking: !entry.paused && source.is_some_and(|it| it.running),
+            checking: !entry.paused && source.is_some_and(|it| it.run.is_some()),
             unconfirmed: track.is_some_and(Track::is_unconfirmed),
             outcome,
             link: self.link_of(entry),
@@ -643,9 +711,9 @@ mod tests {
     }
 
     fn finish(monitor: &Monitor, state: State, now: i64) {
-        for (key, entries, _) in monitor.look(now).0 {
-            let outcomes = vec![Outcome::new(state, "x"); entries.len()];
-            monitor.finish(&key, entries, outcomes, false, now);
+        for job in monitor.look(now).0 {
+            let outcomes = vec![Outcome::new(state, "x"); job.entries.len()];
+            monitor.finish(job, outcomes, Access::Open, now);
         }
     }
 
@@ -657,7 +725,12 @@ mod tests {
             workloads("c", "other"),
             ping("d"),
         ]);
-        let mut sizes: Vec<_> = monitor.look(1).0.iter().map(|it| it.1.len()).collect();
+        let mut sizes: Vec<_> = monitor
+            .look(1)
+            .0
+            .iter()
+            .map(|it| it.entries.len())
+            .collect();
         sizes.sort_unstable();
         assert_eq!(sizes, [1, 1, 2]);
         // They are running now.
@@ -695,9 +768,9 @@ mod tests {
     #[test]
     fn leaves_a_cluster_alone_until_the_user_asks() {
         let monitor = monitor(vec![workloads("a", "n")]);
-        let (key, entries, _) = monitor.look(1).0.remove(0);
+        let job = monitor.look(1).0.remove(0);
         let outcome = Outcome::new(State::Unknown, "sign in");
-        monitor.finish(&key, entries, vec![outcome], true, 1);
+        monitor.finish(job, vec![outcome], Access::Blocked, 1);
         assert!(monitor.look(15_000).0.is_empty());
         for now in (30_000..200_000).step_by(15_000) {
             assert!(monitor.look(now).0.is_empty());
@@ -714,12 +787,86 @@ mod tests {
         config.entries[0].check = ping("new").check;
         config.entries[1].paused = true;
         monitor.replace(config);
-        for (key, entries, _) in due {
-            monitor.finish(&key, entries, vec![Outcome::new(State::Ok, "")], false, 2);
+        for job in due {
+            monitor.finish(job, vec![Outcome::new(State::Ok, "")], Access::Open, 2);
         }
         let states: Vec<_> = monitor.status().entries.iter().map(|it| it.state).collect();
         assert_eq!(states, [State::Unknown, State::Paused]);
         assert_eq!(monitor.look(3).0.len(), 1);
+    }
+
+    #[test]
+    fn an_old_result_does_not_replace_a_newer_one() {
+        let monitor = monitor(vec![workloads("a", "n")]);
+        let old = monitor.look(1).0.remove(0);
+        // Such as with another kubeconfig: the entry itself stays the same.
+        monitor.replace(monitor.config());
+        finish(&monitor, State::Ok, 2);
+        monitor.finish(
+            old,
+            vec![Outcome::new(State::Unknown, "old")],
+            Access::Blocked,
+            3,
+        );
+        assert_eq!(monitor.status().overall, State::Ok);
+        assert_eq!(monitor.look(61_000).0.len(), 0);
+        assert_eq!(monitor.look(80_000).0.len(), 1);
+    }
+
+    #[test]
+    fn a_wish_during_a_check_leads_to_another_one() {
+        let monitor = monitor(vec![workloads("a", "n")]);
+        let job = monitor.look(1).0.remove(0);
+        monitor.check_now(None);
+        assert!(monitor.look(2).0.is_empty());
+        monitor.finish(
+            job,
+            vec![Outcome::new(State::Unknown, "sign in")],
+            Access::Blocked,
+            3,
+        );
+        assert_eq!(monitor.look(4).0.len(), 1);
+    }
+
+    #[test]
+    fn looks_again_at_a_cluster_without_an_answer() {
+        let monitor = monitor(vec![workloads("a", "n")]);
+        let job = monitor.look(1).0.remove(0);
+        assert!(!job.unreachable);
+        let outcome = Outcome::new(State::Unknown, "no answer");
+        monitor.finish(job, vec![outcome], Access::Unreachable, 1);
+        // Every 15 seconds, because a longer gap looks like sleep.
+        let mut looks = (15_000..90_000).step_by(15_000);
+        let job = looks.find_map(|now| monitor.look(now).0.pop());
+        assert!(job.expect("another look").unreachable);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn asks_for_no_sign_in_while_the_cluster_is_away() {
+        let kubectl = crate::kubectl::tests::script(
+            "away",
+            r#"case "$1" in config) echo '{"clusters":[{"cluster":{"server":"https://127.0.0.1:1"}}]}';;
+*) echo x >> "$0.calls"; echo 'getting credentials: exec failed' >&2; exit 1;; esac"#,
+        );
+        let calls = format!("{}.calls", kubectl.program);
+        let mut config = Config::default();
+        config.settings.kubectl = kubectl.program.clone();
+        let monitor = monitor(vec![]);
+        let (entries, context) = ([workloads("a", "n")], Context::new(config));
+        let (_, access) = monitor.ask(&entries, &context, false).await;
+        assert_eq!(access, Access::Unreachable);
+        let (_, access) = monitor.ask(&entries, &context, true).await;
+        assert_eq!(access, Access::Unreachable);
+        assert_eq!(std::fs::read_to_string(calls).unwrap(), "x\n");
+        crate::kubectl::tests::remove(&kubectl);
+    }
+
+    #[test]
+    fn a_clock_that_is_set_back_does_not_stop_the_checks() {
+        let monitor = monitor(vec![ping("a")]);
+        finish(&monitor, State::Ok, 9_000_000);
+        assert_eq!(monitor.look(1_000_000).0.len(), 1);
     }
 
     #[test]
@@ -730,8 +877,8 @@ mod tests {
             (outcome.at, outcome.read_to) = (at, Some(now));
             monitor.inner.lock().unwrap().sources.clear();
             monitor.inner.lock().unwrap().last_look = 0;
-            let (key, entries, _) = monitor.look(now).0.remove(0);
-            monitor.finish(&key, entries, vec![outcome], false, now);
+            let job = monitor.look(now).0.remove(0);
+            monitor.finish(job, vec![outcome], Access::Open, now);
             monitor.status().overall
         };
         assert_eq!(read(State::Ok, None, 1_000), State::Ok);
@@ -749,7 +896,7 @@ mod tests {
     fn finds_the_log_of_a_workload() {
         let monitor = monitor(vec![workloads("a", "n")]);
         assert_eq!(monitor.log("a", None), None);
-        let (key, entries, _) = monitor.look(1).0.remove(0);
+        let job = monitor.look(1).0.remove(0);
         let mut outcome = Outcome::new(State::Warning, "");
         outcome.details = vec![crate::state::Detail {
             name: "shop".into(),
@@ -758,7 +905,7 @@ mod tests {
             link: None,
             workload: Some("deployment/shop".into()),
         }];
-        monitor.finish(&key, entries, vec![outcome], false, now() - 60_000);
+        monitor.finish(job, vec![outcome], Access::Open, now() - 60_000);
         let (log, seconds) = monitor.log("a", None).unwrap();
         assert!(matches!(log, Log::Workload { workload, .. } if workload == "deployment/shop"));
         assert!((60..70).contains(&seconds.unwrap()));

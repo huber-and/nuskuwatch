@@ -26,6 +26,9 @@ import { installHint, installLabel, updateText } from '../ui/updates';
 const content = document.getElementById('content')!;
 const head = element('header');
 const list = element('div', 'list');
+/** As high as its content. The list around it fills the window. */
+const rows = element('div');
+list.append(rows);
 const notice = element('div', 'notice');
 notice.setAttribute('role', 'alert');
 notice.hidden = true;
@@ -79,11 +82,11 @@ function render(): void {
   const focused = document.activeElement?.closest<HTMLElement>('[data-id]')?.dataset.id;
   if (problem) {
     const text = t('Die Konfiguration ist ungültig: ', 'The configuration is invalid: ') + problem;
-    list.replaceChildren(element('p', 'empty', text));
+    rows.replaceChildren(element('p', 'empty', text));
   } else if (!entries.length) {
-    list.replaceChildren(element('p', 'empty', t('Noch nichts zu überwachen. Einträge legst du in den Einstellungen an.', 'Nothing to watch yet. Add entries in the settings.')));
+    rows.replaceChildren(element('p', 'empty', t('Noch nichts zu überwachen. Einträge legst du in den Einstellungen an.', 'Nothing to watch yet. Add entries in the settings.')));
   } else {
-    list.replaceChildren(...grouped(entries).map((group) => {
+    rows.replaceChildren(...grouped(entries).map((group) => {
       const section = element('section');
       if (group.name) section.append(element('h2', '', group.name));
       section.append(...group.entries.map(row));
@@ -191,7 +194,8 @@ let height = 0;
 
 /** The window is as high as its content, up to a limit that the backend sets. */
 function fit(): void {
-  const wanted = Math.ceil(head.offsetHeight + offer.offsetHeight + notice.offsetHeight + list.scrollHeight);
+  const border = document.body.offsetHeight - document.body.clientHeight;
+  const wanted = Math.ceil(head.offsetHeight + offer.offsetHeight + notice.offsetHeight + rows.offsetHeight + border);
   if (wanted === height) return;
   height = wanted;
   void call('resize_popover', { height });

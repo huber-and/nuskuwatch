@@ -56,7 +56,7 @@ impl Notices {
 
     /// Titles and texts that are due.
     pub fn take(&mut self, now: i64) -> Vec<(String, String)> {
-        if self.waiting.is_empty() || now - self.since < GATHER {
+        if self.waiting.is_empty() || (0..GATHER).contains(&(now - self.since)) {
             return Vec::new();
         }
         let waiting = std::mem::take(&mut self.waiting);

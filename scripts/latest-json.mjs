@@ -37,12 +37,17 @@ const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
 if (tag !== `v${version}`) throw new Error(`tag ${tag} does not match version ${version}`);
 if (!config.plugins.updater.pubkey) throw new Error('no public key in tauri.conf.json: the app could not verify updates');
 
+// Both begin with a comment, then the algorithm (2 bytes) and the id of the key (8 bytes).
+const keyId = (text) => Buffer.from(Buffer.from(text, 'base64').toString().split('\n')[1] ?? '', 'base64').subarray(2, 10).toString('hex');
+const expected = keyId(config.plugins.updater.pubkey);
+
 const signatures = readdirSync(directory).filter((name) => name.endsWith('.sig'));
 const platforms = {};
 for (const [suffix, targets] of Object.entries(PLATFORMS)) {
   const found = signatures.filter((name) => name.endsWith(`${suffix}.sig`));
   if (found.length !== 1) throw new Error(`expected one signature for *${suffix}, found ${found.length}`);
   const signature = readFileSync(join(directory, found[0]), 'utf8').trim();
+  if (keyId(signature) !== expected) throw new Error(`${found[0]} was signed with another key than the one in tauri.conf.json: installed apps would refuse it`);
   const url = `https://github.com/huber-and/nuskuwatch/releases/download/${tag}/${found[0].slice(0, -'.sig'.length)}`;
   for (const target of targets) platforms[target] = { signature, url };
 }

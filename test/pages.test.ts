@@ -198,3 +198,15 @@ test('a build without a key says nothing about updates', async () => {
   expect(document.querySelector('[name="updates"]')).toBeNull();
   expect(document.querySelector<HTMLElement>('.version')!.hidden).toBe(true);
 });
+
+test('the settings follow the menu when the start at login is switched there', async () => {
+  const mock = await open('settings');
+  button('Allgemein').click();
+  const tick = () => [...document.querySelectorAll('label')].find((it) => it.textContent!.includes('Bei der Anmeldung starten'))!.querySelector('input')!;
+  expect(tick().checked).toBe(false);
+  await mock.switchAutostart(true);
+  expect(tick().checked).toBe(true);
+  button('Grafana').click();
+  button('Allgemein').click();
+  expect(tick().checked).toBe(true);
+});

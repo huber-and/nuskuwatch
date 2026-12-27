@@ -45,8 +45,21 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 - **Click** the icon for the list, with problems first. A click on an entry opens its address, in Grafana the
   alert rules or the log lines, unless you give it a link of its own.
 - **Open the app again**, for example with Spotlight, to see the list when the icon is hidden.
-- **Right-click** it to check now, mute notifications, open the settings or quit.
+- **Right-click** it to check now, mute notifications, switch *Start at login* on or off, open the settings or quit.
 - In the settings, *Test* tries an entry before you save it.
+
+## Installing
+
+Download the installer from the [releases](https://github.com/huber-and/nuskuwatch/releases). For Windows, take `x64` for Intel and AMD
+processors and `arm64` for ARM devices, including Windows in a virtual machine on a Mac with Apple silicon.
+
+On macOS, drag NuskuWatch to *Applications* before you open it. Started from elsewhere, it may not be able to update itself or to
+start at login.
+
+The builds are not notarised or signed with a certificate, so the system warns on first start:
+
+- **macOS:** try to open the app once, then allow it under *System Settings › Privacy & Security › Open Anyway*.
+- **Windows:** in the SmartScreen dialog choose *More info › Run anyway*.
 
 ## Updates
 
@@ -85,8 +98,8 @@ cargo test --manifest-path src-tauri/Cargo.toml   # after npm run build
 npm run tauri build   # installers
 ```
 
-To release, push a tag such as `v0.1.0`. GitHub Actions attaches the installers to a draft release. Publishing the draft offers it
-to the installed apps. Updates are signed: the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+To release, set the version in `package.json` and `src-tauri/Cargo.toml`, renew both lock files, and push a tag such as `v0.1.0`.
+GitHub Actions attaches the installers to a draft release. Publishing the draft offers it to the installed apps. Updates are signed: the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in `src-tauri/tauri.conf.json`. Without the same private key, installed
 apps accept no further updates. A build without a public key does not look for any.
 

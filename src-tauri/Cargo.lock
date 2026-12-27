@@ -2528,6 +2528,7 @@ name = "nuskuwatch"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "libc",
  "rcgen",
  "reqwest",
  "rustls",

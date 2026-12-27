@@ -34,6 +34,7 @@ let panel = 0;
 let updates: Updates | undefined;
 /** The user has just looked. */
 let upToDate = false;
+let autostart: HTMLInputElement | undefined;
 const versionBar = element('div', 'bar version');
 versionBar.setAttribute('role', 'status');
 
@@ -234,7 +235,7 @@ function generalPanel(): HTMLElement[] {
   fields.number('interval', t('Intervall in Sekunden', 'Interval in seconds'), settings.interval, 10, 86400);
   fields.number('failures', t('Fehlversuche bis zur Störung', 'Failures until something is down'), settings.failures, 1, 20);
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
-  fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), view.autostart);
+  autostart = fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), view.autostart);
   if (supported) fields.tick('updates', t('Täglich nach neuen Versionen suchen', 'Look for new versions every day'), settings.updateCheck === 'on');
   fields.text('kubectl', 'kubectl', settings.kubectl, { placeholder: found });
   fields.text('kubeconfig', 'kubeconfig', settings.kubeconfig, { placeholder: '~/.kube/config' });
@@ -296,6 +297,10 @@ async function checkUpdates(): Promise<void> {
 }
 
 await on('updates', showUpdates);
+await on('autostart', (next) => {
+  view = { ...view, autostart: next };
+  if (autostart) autostart.checked = next;
+});
 updates = await call('updates');
 
 await load();

@@ -63,12 +63,21 @@ struct Published(Mutex<Option<Status>>);
 
 /// Tells the windows and the icon what is known now.
 pub fn publish(app: &AppHandle) {
+    let handle = app.clone();
+    // Only there, one after another. The icon waits for the main thread, so another thread must not hold a lock then.
+    let _ = app.run_on_main_thread(move || publish_now(&handle));
+}
+
+fn publish_now(app: &AppHandle) {
     let status = app.state::<Monitoring>().status();
-    let published = app.state::<Published>();
-    let mut last = published.0.lock().unwrap();
-    if last.as_ref() == Some(&status) {
-        return;
-    }
+    let last = {
+        let published = app.state::<Published>();
+        let mut last = published.0.lock().unwrap();
+        if last.as_ref() == Some(&status) {
+            return;
+        }
+        last.replace(status.clone())
+    };
     let muted = |status: &Status| status.muted_until.is_some();
     if last.as_ref().is_some_and(|it| muted(it) != muted(&status)) {
         let app = app.clone();
@@ -77,7 +86,6 @@ pub fn publish(app: &AppHandle) {
     }
     tray::show(app, &status);
     let _ = app.emit("status", &status);
-    *last = Some(status);
 }
 
 /// Writes the configuration and puts it to use.
@@ -143,15 +151,16 @@ struct ConfigView {
 #[tauri::command(async)]
 fn load_config(app: AppHandle, monitor: tauri::State<Monitoring>) -> ConfigView {
     let config = monitor.config();
-    let holders = config.secret_holders().into_keys();
+    let holders = config.secret_holders().into_iter();
     ConfigView {
         secrets: holders
-            .filter(|holder| matches!(monitor.secrets.get(holder), Ok(Some(_))))
+            .filter(|(holder, server)| matches!(monitor.secrets.get(holder, server), Ok(Some(_))))
+            .map(|(holder, _)| holder)
             .collect(),
         config,
         path: app.state::<Paths>().config.clone(),
         problem: monitor.problem(),
-        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        autostart: starts_at_login(&app),
     }
 }
 
@@ -173,28 +182,55 @@ fn save_config(
     let monitor = app.state::<Monitoring>().inner().clone();
     config.validate()?;
     let old = monitor.config().secret_holders();
-    let changes = secrets::changes(&old, &config.secret_holders(), &secrets);
-    // The secrets first: a new address must never meet the secret of the old one.
+    let new = config.secret_holders();
     if monitor.problem().is_none() {
-        for (holder, secret) in changes {
-            monitor.secrets.set(&holder, secret.as_deref())?;
+        for (holder, server) in &new {
+            if let Some(secret) = secrets.get(holder) {
+                monitor.secrets.set(holder, server, Some(secret))?;
+            }
         }
     }
-    store(&app, config)
+    store(&app, config)?;
+    for (holder, server) in secrets::unused(old, &new) {
+        // It stays bound to its server, so a leftover does no harm.
+        if let Err(error) = monitor.secrets.set(&holder, &server, None) {
+            eprintln!("nuskuwatch: {error}");
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
 fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
-    let launcher = app.autolaunch();
-    if launcher.is_enabled().unwrap_or(false) == on {
+    switch_autostart(&app, on)
+}
+
+pub fn starts_at_login(app: &AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+/// The menu and the settings both show it.
+pub fn switch_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
+    if starts_at_login(app) == on {
         return Ok(());
     }
+    let launcher = app.autolaunch();
     let result = if on {
         launcher.enable()
     } else {
         launcher.disable()
     };
-    result.map_err(|error| error.to_string())
+    result.map_err(|error| error.to_string())?;
+    tray::refresh_menu(app);
+    let _ = app.emit("autostart", on);
+    Ok(())
+}
+
+pub fn tell(app: &AppHandle, title: &str, text: &str) {
+    let message = app.notification().builder().title(title).body(text);
+    if let Err(error) = message.show() {
+        eprintln!("nuskuwatch: {error}");
+    }
 }
 
 /// Tries an entry before it is stored. A stored secret is only used for the server it belongs to.
@@ -211,22 +247,20 @@ async fn try_entry(
         ..config
     };
     let monitor = monitor.inner().clone();
-    let stored = monitor.config().secret_holders();
     let secrets = Secrets::new(true);
     for (holder, server) in trial.secret_holders() {
         let own = holder == format!("check:{}", entry.id);
         let secret = match &secret {
             Some(secret) if own => Some(secret.clone()),
-            _ if stored.get(&holder) == Some(&server) => {
-                let monitor = monitor.clone();
-                let holder = holder.clone();
-                tauri::async_runtime::spawn_blocking(move || monitor.secrets.get(&holder))
+            _ => {
+                let (monitor, holder, server) = (monitor.clone(), holder.clone(), server.clone());
+                let get = move || monitor.secrets.get(&holder, &server);
+                tauri::async_runtime::spawn_blocking(get)
                     .await
                     .map_err(|error| error.to_string())??
             }
-            _ => None,
         };
-        secrets.set(&holder, secret.as_deref())?;
+        secrets.set(&holder, &server, secret.as_deref())?;
     }
     let trial_monitor = Monitor::new(Ok(Config::default()), secrets);
     Ok(trial_monitor.try_out(entry, trial).await)
@@ -423,7 +457,11 @@ fn main() {
             let first_start = matches!(&config, Ok(config) if config.entries.is_empty());
             let broken = config.is_err();
 
-            let monitor: Monitoring = Arc::new(Monitor::new(config, Secrets::new(trial.is_some())));
+            let mut secrets = Secrets::new(trial.is_some());
+            if let Ok(config) = &config {
+                secrets.expect_unbound(config.secret_holders());
+            }
+            let monitor: Monitoring = Arc::new(Monitor::new(config, secrets));
             app.manage(Paths { config: path });
             app.manage(monitor.clone());
             let handle = app.handle();
@@ -437,12 +475,7 @@ fn main() {
             let (publisher, teller) = (handle.clone(), handle.clone());
             tauri::async_runtime::spawn(monitor.run(
                 move || publish(&publisher),
-                move |title, text| {
-                    let message = teller.notification().builder().title(title).body(text);
-                    if let Err(error) = message.show() {
-                        eprintln!("nuskuwatch: {error}");
-                    }
-                },
+                move |title, text| tell(&teller, title, text),
             ));
             Ok(())
         })

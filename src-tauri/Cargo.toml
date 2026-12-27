@@ -26,6 +26,9 @@ tokio = { version = "1.54.2", features = ["net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 x509-parser = "0.18.1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
 

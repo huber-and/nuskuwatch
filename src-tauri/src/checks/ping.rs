@@ -16,6 +16,7 @@
 
 //! Calls the `ping` of the system, because sending ICMP oneself needs special rights.
 
+use std::net::ToSocketAddrs;
 use std::process::Command;
 use std::time::Duration;
 
@@ -26,16 +27,14 @@ use crate::state::{Outcome, State};
 
 /// Blocks for some seconds at most.
 pub fn check(host: &str) -> Outcome {
-    let mut command = if cfg!(windows) {
-        Command::new("ping")
+    // An app started from the Finder has a short PATH.
+    let mut command = Command::new(if !cfg!(target_os = "macos") {
+        "ping"
+    } else if only_ipv6(host) {
+        "/sbin/ping6"
     } else {
-        // An app started from the Finder has a short PATH.
-        Command::new(if cfg!(target_os = "macos") {
-            "/sbin/ping"
-        } else {
-            "ping"
-        })
-    };
+        "/sbin/ping"
+    });
     if cfg!(windows) {
         command.args(["-n", "1", "-w", "5000"]);
     } else {
@@ -47,10 +46,10 @@ pub fn check(host: &str) -> Outcome {
         Ok(finished) => finished,
         Err(error) => return Outcome::new(State::Unknown, format!("ping: {error}")),
     };
-    // On Windows, "host unreachable" counts as success. Only an answer has a time to live.
+    // On Windows, "host unreachable" counts as success. Only an answer has a time.
     let answered = finished
         .filter(|it| it.status.success())
-        .filter(|it| it.stdout.to_lowercase().contains("ttl="));
+        .filter(|it| time(&it.stdout).is_some());
     match answered {
         Some(it) => {
             let outcome = Outcome::new(State::Ok, t("Erreichbar", "Reachable"));
@@ -65,15 +64,29 @@ pub fn check(host: &str) -> Outcome {
     }
 }
 
-/// From `time=12.3 ms`, `time<1ms` or, in German, `Zeit=12ms`.
+/// macOS has a program of its own for IPv6.
+fn only_ipv6(host: &str) -> bool {
+    match (host, 0).to_socket_addrs() {
+        Ok(mut addresses) => {
+            let mut any = false;
+            addresses.all(|it| {
+                any = true;
+                it.is_ipv6()
+            }) && any
+        }
+        // An address with a zone, such as fe80::1%en0.
+        Err(_) => host.contains(':'),
+    }
+}
+
+/// From `time=12.3 ms`, `time<1ms` or, in German, `Zeit=12ms`. The summary has a space after the sign.
 fn time(output: &str) -> Option<Duration> {
-    let line = output
-        .lines()
-        .find(|line| line.to_lowercase().contains("ttl="))?;
-    let before = &line[..line.rfind("ms")?];
-    let number = before.trim_end().rsplit(['=', '<']).next()?;
-    let millis: f64 = number.replace(',', ".").parse().ok()?;
-    Duration::try_from_secs_f64(millis / 1000.0).ok()
+    output.lines().find_map(|line| {
+        let before = &line[..line.rfind("ms")?];
+        let number = before.trim_end().rsplit(['=', '<']).next()?;
+        let millis: f64 = number.replace(',', ".").parse().ok()?;
+        Duration::try_from_secs_f64(millis / 1000.0).ok()
+    })
 }
 
 #[cfg(test)]
@@ -89,15 +102,24 @@ mod tests {
             ),
             ("Reply from 1.1.1.1: bytes=32 time<1ms TTL=58", 1),
             ("Antwort von 1.1.1.1: Bytes=32 Zeit=14ms TTL=58", 14),
+            ("Reply from ::1: time<1ms", 1),
+            ("16 bytes from ::1, icmp_seq=0 hlim=64 time=2.166 ms", 2),
         ] {
             assert_eq!(time(line).unwrap().as_millis(), millis, "{line}");
         }
-        assert_eq!(time("Request timed out."), None);
+        for other in [
+            "Request timed out.",
+            "    Minimum = 0ms, Maximum = 0ms, Average = 0ms",
+            "round-trip min/avg/max/stddev = 0.166/0.166/0.166/0.000 ms",
+        ] {
+            assert_eq!(time(other), None, "{other}");
+        }
     }
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn reaches_this_computer() {
         assert_eq!(check("127.0.0.1").state, State::Ok);
+        assert_eq!(check("::1").state, State::Ok);
     }
 }

@@ -68,6 +68,11 @@ export const mock = {
   newVersion: null as string | null,
   problem: null as string | null,
   secrets: ['grafana:g', 'check:a'],
+  autostart: false,
+  async switchAutostart(on: boolean): Promise<void> {
+    mock.autostart = on;
+    await emit('autostart', on);
+  },
   async show(status: Partial<Status>): Promise<void> {
     mock.status = { ...mock.status, ...status };
     await emit('status', mock.status);
@@ -83,14 +88,14 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   status: () => mock.status,
   check_now: () => undefined,
   mute: ({ until }) => void mock.show({ mutedUntil: until }),
-  load_config: () => ({ config: mock.config, path: '~/Library/Application Support/io.github.huber-and.nuskuwatch/config.json', problem: mock.problem, autostart: false, secrets: mock.secrets }),
+  load_config: () => ({ config: mock.config, path: '~/Library/Application Support/io.github.huber-and.nuskuwatch/config.json', problem: mock.problem, autostart: mock.autostart, secrets: mock.secrets }),
   reload_config: () => undefined,
   save_config: ({ config, secrets }) => {
     if (mock.refusal) throw mock.refusal;
     mock.config = config;
     mock.secrets = [...mock.secrets, ...Object.keys(secrets)];
   },
-  set_autostart: () => undefined,
+  set_autostart: ({ on }) => void mock.switchAutostart(on),
   try_entry: () => outcome('ok', 'HTTP 200', 42),
   open_link: () => undefined,
   open_log: () => undefined,

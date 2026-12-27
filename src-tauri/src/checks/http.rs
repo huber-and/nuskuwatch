@@ -40,6 +40,8 @@ pub fn client(follow: bool, timeout: Duration) -> Result<Client, String> {
     Client::builder()
         .user_agent(concat!("NuskuWatch/", env!("CARGO_PKG_VERSION")))
         .redirect(redirects)
+        // The address may hold a token, which is none of the next server's business.
+        .referer(false)
         .timeout(timeout)
         .build()
         .map_err(|error| reason(&error))
@@ -260,6 +262,23 @@ pub mod tests {
         assert_eq!(check(&http, None).await.state, State::Unknown);
         check(&http, Some("s3cret")).await;
         assert!(requests.recv().unwrap().contains("Bearer s3cret"));
+    }
+
+    #[tokio::test]
+    async fn a_redirect_does_not_pass_on_the_address() {
+        let (url, requests) = serve(vec![
+            ("302 X\r\nLocation: /next", String::new()),
+            ("200 OK", String::new()),
+        ]);
+        let http = Http {
+            url: format!("{url}/?key=s3cret"),
+            ..Http::default()
+        };
+        assert_eq!(check(&http, None).await.state, State::Ok);
+        assert!(requests.recv().unwrap().contains("s3cret"));
+        let second = requests.recv().unwrap();
+        assert!(second.starts_with("GET /next "));
+        assert!(!second.contains("s3cret"));
     }
 
     #[tokio::test]

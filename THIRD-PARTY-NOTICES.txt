@@ -317,10 +317,13 @@ windows-result 0.4.1 (MIT OR Apache-2.0) https://crates.io/crates/windows-result
 windows-result 0.101.0 (MIT OR Apache-2.0) https://crates.io/crates/windows-result
 windows-strings 0.5.1 (MIT OR Apache-2.0) https://crates.io/crates/windows-strings
 windows-strings 0.101.0 (MIT OR Apache-2.0) https://crates.io/crates/windows-strings
+windows-sys 0.52.0 (MIT OR Apache-2.0) https://crates.io/crates/windows-sys
 windows-sys 0.61.2 (MIT OR Apache-2.0) https://crates.io/crates/windows-sys
 windows-sys 0.101.0 (MIT OR Apache-2.0) https://crates.io/crates/windows-sys
+windows-targets 0.52.6 (MIT OR Apache-2.0) https://crates.io/crates/windows-targets
 windows-threading 0.2.1 (MIT OR Apache-2.0) https://crates.io/crates/windows-threading
 windows-version 0.1.7 (MIT OR Apache-2.0) https://crates.io/crates/windows-version
+windows_aarch64_msvc 0.52.6 (MIT OR Apache-2.0) https://crates.io/crates/windows_aarch64_msvc
 winnow 1.0.5 (MIT) https://crates.io/crates/winnow
 writeable 0.6.4 (Unicode-3.0) https://crates.io/crates/writeable
 wry 0.58.2 (Apache-2.0 OR MIT) https://crates.io/crates/wry
@@ -9789,7 +9792,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-registry 0.6.1, windows-registry 0.101.0, windows-result 0.4.1, windows-result 0.101.0, windows-strings 0.5.1, windows-strings 0.101.0, windows-sys 0.61.2, windows-sys 0.101.0, windows-threading 0.2.1, windows-version 0.1.7
+windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-registry 0.6.1, windows-registry 0.101.0, windows-result 0.4.1, windows-result 0.101.0, windows-strings 0.5.1, windows-strings 0.101.0, windows-sys 0.52.0, windows-sys 0.61.2, windows-sys 0.101.0, windows-targets 0.52.6, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6
 ================================================================================
 
 Apache License

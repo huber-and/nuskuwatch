@@ -116,7 +116,8 @@ pub async fn run(app: AppHandle) {
         let on = app.state::<Monitoring>().config().settings.update_check == UpdateCheck::On;
         // The clock goes on while the computer sleeps, a timer does not.
         let due = app.state::<Updates>().0.lock().unwrap().due;
-        if on && now() >= due {
+        // A clock that was set back must not stop this.
+        if on && !(1..=DAY).contains(&(due - now())) {
             let known = view(&app).version;
             match check(&app).await {
                 Ok(()) => announce(&app, known),

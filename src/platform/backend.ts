@@ -213,6 +213,8 @@ export function call<K extends BackendCommand>(command: K, ...args: Backend[K][0
 export interface Events {
   status: Status;
   config: null;
+  /** Switched in the menu or the settings. */
+  autostart: boolean;
   updates: Updates;
 }
 

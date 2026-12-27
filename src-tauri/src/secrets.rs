@@ -29,8 +29,32 @@ type Lookup = Result<Option<String>, String>;
 pub struct Secrets {
     /// Also remembers refusals: otherwise the system would ask the user again before every check.
     known: Mutex<HashMap<String, Lookup>>,
+    /// Held while the system asks the user, so that it asks one question at a time. What is known can still be read.
+    asking: Mutex<()>,
+    /// Holders whose secret may still be stored without its server, as before 0.1.0, with the server it was meant for.
+    unbound: BTreeMap<String, String>,
     /// For trying things out without the keychain.
     in_memory: bool,
+}
+
+/// The server is part of the name. So a secret never reaches another one, however the configuration changed.
+fn account(holder: &str, server: &str) -> String {
+    format!("{holder} {server}")
+}
+
+/// Moves a secret to the name that holds its server.
+fn bind(holder: &str, account: &str) -> Result<Option<String>, Error> {
+    let old = Entry::new(SERVICE, holder)?;
+    let secret = match old.get_password() {
+        Ok(secret) => secret,
+        Err(Error::NoEntry) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Entry::new(SERVICE, account)?.set_password(&secret)?;
+    if let Err(error) = old.delete_credential() {
+        eprintln!("nuskuwatch: {error}");
+    }
+    Ok(Some(secret))
 }
 
 impl Secrets {
@@ -41,29 +65,47 @@ impl Secrets {
         }
     }
 
+    pub fn expect_unbound(&mut self, holders: BTreeMap<String, String>) {
+        self.unbound = holders;
+    }
+
+    fn known(&self, account: &str) -> Option<Lookup> {
+        self.known.lock().unwrap().get(account).cloned()
+    }
+
     /// May block while the system asks the user.
-    pub fn get(&self, holder: &str) -> Lookup {
-        let mut known = self.known.lock().unwrap();
-        if let Some(lookup) = known.get(holder) {
-            return lookup.clone();
+    pub fn get(&self, holder: &str, server: &str) -> Lookup {
+        let account = account(holder, server);
+        if let Some(lookup) = self.known(&account) {
+            return lookup;
+        }
+        let _asking = self.asking.lock().unwrap();
+        // Somebody else may have asked meanwhile.
+        if let Some(lookup) = self.known(&account) {
+            return lookup;
         }
         let lookup = if self.in_memory {
             Ok(None)
         } else {
-            match Entry::new(SERVICE, holder).and_then(|entry| entry.get_password()) {
+            match Entry::new(SERVICE, &account).and_then(|entry| entry.get_password()) {
                 Ok(secret) => Ok(Some(secret)),
+                Err(Error::NoEntry) if self.unbound.get(holder).is_some_and(|it| it == server) => {
+                    bind(holder, &account).map_err(|error| error.to_string())
+                }
                 Err(Error::NoEntry) => Ok(None),
                 Err(error) => Err(error.to_string()),
             }
         };
-        known.insert(holder.into(), lookup.clone());
+        self.known.lock().unwrap().insert(account, lookup.clone());
         lookup
     }
 
     /// `None` removes the secret.
-    pub fn set(&self, holder: &str, secret: Option<&str>) -> Result<(), String> {
+    pub fn set(&self, holder: &str, server: &str, secret: Option<&str>) -> Result<(), String> {
+        let account = account(holder, server);
+        let _asking = self.asking.lock().unwrap();
         if !self.in_memory {
-            let entry = Entry::new(SERVICE, holder).map_err(|error| error.to_string())?;
+            let entry = Entry::new(SERVICE, &account).map_err(|error| error.to_string())?;
             let result = match secret {
                 Some(secret) => entry.set_password(secret),
                 None => entry.delete_credential(),
@@ -74,7 +116,7 @@ impl Secrets {
             }
         }
         let mut known = self.known.lock().unwrap();
-        known.insert(holder.into(), Ok(secret.map(Into::into)));
+        known.insert(account, Ok(secret.map(Into::into)));
         Ok(())
     }
 
@@ -84,24 +126,14 @@ impl Secrets {
     }
 }
 
-/// What to store when the configuration changes. `old` and `new` name the holders with the server each secret is for.
-/// A secret does not follow its holder to another server: it has to be entered again.
-pub fn changes(
-    old: &BTreeMap<String, String>,
+/// The holders of secrets that are gone or have moved to another server, with the server they had.
+pub fn unused(
+    old: BTreeMap<String, String>,
     new: &BTreeMap<String, String>,
-    given: &HashMap<String, String>,
-) -> Vec<(String, Option<String>)> {
-    let stored = new
-        .keys()
-        .filter_map(|holder| Some((holder.clone(), Some(given.get(holder)?.clone()))));
-    let removed = old
-        .iter()
-        .filter(|(holder, server)| {
-            !given.contains_key(*holder) && new.get(*holder) != Some(*server)
-                || !new.contains_key(*holder)
-        })
-        .map(|(holder, _)| (holder.clone(), None));
-    stored.chain(removed).collect()
+) -> Vec<(String, String)> {
+    old.into_iter()
+        .filter(|(holder, server)| new.get(holder) != Some(server))
+        .collect()
 }
 
 #[cfg(test)]
@@ -110,46 +142,37 @@ mod tests {
 
     #[test]
     fn a_secret_stays_with_its_server() {
+        let secrets = Secrets::new(true);
+        secrets.set("a", "https://one", Some("x")).unwrap();
+        assert_eq!(secrets.get("a", "https://one"), Ok(Some("x".into())));
+        assert_eq!(secrets.get("a", "https://two"), Ok(None));
+
         let holders = |list: &[(&str, &str)]| -> BTreeMap<String, String> {
-            list.iter()
-                .map(|(a, b)| ((*a).into(), (*b).into()))
-                .collect()
+            let owned = list.iter().map(|(a, b)| ((*a).into(), (*b).into()));
+            owned.collect()
         };
-        let old = holders(&[
-            ("same", "a"),
-            ("moved", "a"),
-            ("gone", "a"),
-            ("renewed", "a"),
-        ]);
-        let new = holders(&[
-            ("same", "a"),
-            ("moved", "b"),
-            ("renewed", "b"),
-            ("new", "c"),
-        ]);
-        let given = [("renewed", "1"), ("new", "2"), ("stranger", "3")]
-            .map(|(a, b)| (a.to_string(), b.to_string()));
-        let mut changes = changes(&old, &new, &given.into());
-        changes.sort();
-        let some = |text: &str| Some(text.to_string());
-        assert_eq!(
-            changes,
-            [
-                ("gone".into(), None),
-                ("moved".into(), None),
-                ("new".into(), some("2")),
-                ("renewed".into(), some("1")),
-            ]
-        );
+        let old = holders(&[("same", "a"), ("moved", "a"), ("gone", "a")]);
+        let new = holders(&[("same", "a"), ("moved", "b"), ("new", "c")]);
+        let expected = [("gone", "a"), ("moved", "a")].map(|(a, b)| (a.into(), b.into()));
+        assert_eq!(unused(old, &new), expected);
+    }
+
+    #[test]
+    fn what_is_known_can_be_read_while_the_system_asks() {
+        let secrets = Secrets::new(true);
+        secrets.set("a", "s", Some("x")).unwrap();
+        let _asking = secrets.asking.lock().unwrap();
+        assert_eq!(secrets.get("a", "s"), Ok(Some("x".into())));
+        secrets.forget_refusals();
     }
 
     #[test]
     fn remembers_in_memory() {
         let secrets = Secrets::new(true);
-        assert_eq!(secrets.get("a"), Ok(None));
-        secrets.set("a", Some("x")).unwrap();
-        assert_eq!(secrets.get("a"), Ok(Some("x".into())));
-        secrets.set("a", None).unwrap();
-        assert_eq!(secrets.get("a"), Ok(None));
+        assert_eq!(secrets.get("a", "s"), Ok(None));
+        secrets.set("a", "s", Some("x")).unwrap();
+        assert_eq!(secrets.get("a", "s"), Ok(Some("x".into())));
+        secrets.set("a", "s", None).unwrap();
+        assert_eq!(secrets.get("a", "s"), Ok(None));
     }
 }

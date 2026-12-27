@@ -17,7 +17,7 @@
 //! Looks at the certificate of a server. Nothing is sent after the handshake.
 
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::aws_lc_rs;
@@ -41,21 +41,40 @@ pub async fn check(host: &str, port: u16, warn_days: u32) -> Outcome {
     }
 }
 
+/// Whether there is a server at all, whatever its certificate is worth.
+pub async fn answers(host: &str, port: u16) -> bool {
+    let provider = Arc::new(aws_lc_rs::default_provider());
+    match rustls_platform_verifier::Verifier::new(provider) {
+        Ok(verifier) => shake_hands(host, port, Arc::new(verifier)).await.is_ok(),
+        Err(_) => false,
+    }
+}
+
 async fn check_with(
     host: &str,
     port: u16,
     warn_days: u32,
     verifier: Arc<dyn ServerCertVerifier>,
 ) -> Outcome {
-    let name = match ServerName::try_from(host.to_string()) {
-        Ok(name) => name,
-        Err(error) => return Outcome::new(State::Unknown, error.to_string()),
-    };
-    let start = Instant::now();
-    let stream = match tcp::connect(host, port).await {
-        Ok(stream) => stream,
+    let (seen, latency) = match shake_hands(host, port, verifier).await {
+        Ok(found) => found,
         Err(outcome) => return *outcome,
     };
+    let now = UnixTime::now().as_secs() as i64;
+    judge(&seen, now, warn_days).latency(latency)
+}
+
+async fn shake_hands(
+    host: &str,
+    port: u16,
+    verifier: Arc<dyn ServerCertVerifier>,
+) -> Result<(Seen, Duration), Box<Outcome>> {
+    let name = match ServerName::try_from(host.to_string()) {
+        Ok(name) => name,
+        Err(error) => return Err(Box::new(Outcome::new(State::Unknown, error.to_string()))),
+    };
+    let start = Instant::now();
+    let stream = tcp::connect(host, port).await?;
     let recorder = Arc::new(Recorder {
         verifier,
         seen: Mutex::default(),
@@ -77,10 +96,9 @@ async fn check_with(
             Ok(Err(error)) => error.to_string(),
             Err(_) => t("Keine Antwort", "No answer").to_string(),
         };
-        return Outcome::new(State::Down, error);
+        return Err(Box::new(Outcome::new(State::Down, error)));
     };
-    let now = UnixTime::now().as_secs() as i64;
-    judge(&seen, now, warn_days).latency(latency)
+    Ok((seen, latency))
 }
 
 struct Seen {

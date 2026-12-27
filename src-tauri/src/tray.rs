@@ -24,7 +24,7 @@ use crate::icons::icon;
 use crate::lang::t;
 use crate::monitor::{now, Status};
 use crate::state::State;
-use crate::{publish, windows, Monitoring};
+use crate::{publish, starts_at_login, switch_autostart, tell, windows, Monitoring};
 
 const ID: &str = "status";
 const HOUR: i64 = 60 * 60 * 1000;
@@ -67,6 +67,11 @@ fn menu(app: &AppHandle, muted: bool) -> tauri::Result<Menu<Wry>> {
                 t("Meldungen 1 Stunde stumm", "Mute notifications for 1 hour"),
                 muted,
             )?,
+            &tick(
+                "autostart",
+                t("Bei der Anmeldung starten", "Start at login"),
+                starts_at_login(app),
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &item("settings", t("Einstellungen …", "Settings …"))?,
             &item("quit", t("NuskuWatch beenden", "Quit NuskuWatch"))?,
@@ -83,6 +88,12 @@ fn choose(app: &AppHandle, id: &str) {
             let muted = monitor.status().muted_until.is_some();
             monitor.mute((!muted).then(|| now() + HOUR));
             publish(app);
+        }
+        "autostart" => {
+            if let Err(error) = switch_autostart(app, !starts_at_login(app)) {
+                let title = t("Start bei der Anmeldung", "Start at login");
+                tell(app, title, &error);
+            }
         }
         "settings" => {
             let _ = windows::show_settings(app);

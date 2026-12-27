@@ -21,6 +21,8 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+      - if: github.ref_type == 'tag'
+        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
       - run: npm ci
       - run: npm run build
       - run: npm test
@@ -68,7 +70,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && 'v__VERSION__' || '' }}
           uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}
           releaseName: NuskuWatch v__VERSION__
-          releaseBody: Unsigned builds, without a certificate of Apple or Microsoft.
+          releaseBody: Unsigned builds. See *Installing* in the README for the warning on first start.
           releaseDraft: true
           uploadUpdaterJson: false
           args: ${{ matrix.args }} ${{ github.ref_type == 'tag' && '--config src-tauri/tauri.release.conf.json' || '' }}

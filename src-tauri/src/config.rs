@@ -233,13 +233,17 @@ impl Config {
             }
             Err(error) => return Err(error.to_string()),
         };
-        let config: Self = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        if config.version != VERSION {
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        // First, because a newer file may hold what this version cannot read.
+        let version = &value["version"];
+        if version.as_u64() != Some(VERSION.into()) {
             return Err(t(
-                format!("Version {} wird nicht unterstützt", config.version),
-                format!("version {} is not supported", config.version),
+                format!("Die Datei hat Version {version}, dieses NuskuWatch liest nur Version {VERSION}. Ist ein Update nötig?"),
+                format!("the file has version {version}, this NuskuWatch only reads version {VERSION}. Does it need an update?"),
             ));
         }
+        let config: Self = serde_json::from_value(value).map_err(|error| error.to_string())?;
         config.validate()?;
         Ok(config)
     }
@@ -425,7 +429,8 @@ pub fn web_address(address: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn origin(address: &str) -> String {
+/// The server an address belongs to, as it is used to keep secrets.
+pub fn origin(address: &str) -> String {
     Url::parse(address).map_or(String::new(), |url| url.origin().ascii_serialization())
 }
 
@@ -496,7 +501,11 @@ pub mod tests {
         assert_eq!(Config::load(&path).unwrap(), stored);
         fs::write(&path, "{").unwrap();
         assert!(Config::load(&path).is_err());
-        fs::write(&path, r#"{"version":99}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"version":99,"entries":[{"check":{"type":"future"}}]}"#,
+        )
+        .unwrap();
         assert!(Config::load(&path).unwrap_err().contains("99"));
         fs::remove_dir_all(folder).unwrap();
     }
