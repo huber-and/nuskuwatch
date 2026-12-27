@@ -25,8 +25,8 @@ use crate::config::Log;
 use crate::lang::t;
 use crate::process::{self, expand_home};
 
-/// NabuEdit itself waits 20 seconds for its window.
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// NabuEdit asks the cluster first and then waits up to 20 seconds for its window.
+const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn find(configured: &str) -> Result<PathBuf, String> {
     let configured = configured.trim();
