@@ -158,7 +158,8 @@ function logButton(id: string, detail: number | null): HTMLButtonElement {
 function describe(entry: EntryStatus): string {
   if (entry.state === 'paused') return STATE_LABELS.paused;
   if (!entry.outcome) return entry.checking ? t('Wird geprüft …', 'Checking …') : t('Noch nicht geprüft', 'Not checked yet');
-  const parts = [entry.outcome.message];
+  const { message, at } = entry.outcome;
+  const parts = [at === null ? message : t(`${message} um ${timeOfDay(at)}`, `${message} at ${timeOfDay(at)}`)];
   if (entry.unconfirmed) parts.push(t('wird noch einmal geprüft', 'will be checked again'));
   else parts.push(t(`seit ${duration(Date.now() - entry.since)}`, `for ${duration(Date.now() - entry.since)}`));
   return parts.join(' · ');

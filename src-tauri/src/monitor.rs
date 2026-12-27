@@ -37,6 +37,8 @@ const RECHECK: i64 = 10_000;
 const SLEPT: i64 = 20_000;
 /// Until the network is back after that.
 const WAKE_UP: i64 = 5_000;
+/// How long to show what a log said while nobody was looking.
+const SHOW_MISSED: i64 = 60 * 60_000;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -56,6 +58,7 @@ struct Inner {
     problem: Option<String>,
     tracks: HashMap<String, Track>,
     sources: HashMap<String, Source>,
+    logs: HashMap<String, Reading>,
     notices: Notices,
     last_look: i64,
 }
@@ -67,6 +70,14 @@ struct Source {
     running: bool,
     /// Waits for the user to sign in.
     blocked: bool,
+}
+
+/// How far the log of an entry was read.
+#[derive(Clone, Debug, Default)]
+struct Reading {
+    to: i64,
+    /// Found in the time that had been missed, and until when to show it.
+    missed: Option<(Outcome, i64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -150,6 +161,7 @@ impl Monitor {
         };
         let kept: Vec<String> = inner.tracks.keys().filter(|id| same(id)).cloned().collect();
         inner.tracks.retain(|id, _| kept.contains(id));
+        inner.logs.retain(|id, _| kept.contains(id));
         inner.sources.clear();
         inner.problem = None;
         drop(inner);
@@ -160,6 +172,11 @@ impl Monitor {
     pub fn check_now(&self, id: Option<&str>) {
         self.secrets.forget_refusals();
         let mut inner = self.inner.lock().unwrap();
+        for (entry, reading) in &mut inner.logs {
+            if id.is_none_or(|id| entry == id) {
+                reading.missed = None;
+            }
+        }
         let keys: BTreeSet<String> = inner
             .config
             .entries
@@ -356,7 +373,9 @@ impl Monitor {
             }
             Check::Loki(loki) => match self.grafana(&loki.instance, context).await {
                 Ok((instance, token)) => {
-                    let outcome = loki::check(loki, instance, token.as_deref()).await;
+                    let since = self.read_to(&first.id);
+                    let token = token.as_deref();
+                    let outcome = loki::check(loki, instance, token, since, now()).await;
                     (vec![outcome], false)
                 }
                 Err(error) => (failed(error), false),
@@ -383,6 +402,10 @@ impl Monitor {
                 (vec![blocking(move || ping::check(&host)).await], false)
             }
         }
+    }
+
+    fn read_to(&self, id: &str) -> Option<i64> {
+        self.inner.lock().unwrap().logs.get(id).map(|it| it.to)
     }
 
     /// An instance with its token.
@@ -429,6 +452,14 @@ impl Monitor {
             };
             interval = interval.min(current.interval.unwrap_or(general));
             let name = current.name.clone();
+            let outcome = match outcome.read_to {
+                Some(to) => inner
+                    .logs
+                    .entry(entry.id.clone())
+                    .or_default()
+                    .read(to, outcome, now),
+                None => outcome,
+            };
             let message = outcome.message.clone();
             let track = inner.tracks.entry(entry.id);
             let track = track.or_insert_with(|| Track::new(now));
@@ -460,6 +491,20 @@ impl Monitor {
         let context = Context::new(config);
         let (mut outcomes, _) = self.ask(std::slice::from_ref(&entry), &context).await;
         outcomes.remove(0)
+    }
+}
+
+impl Reading {
+    /// What was missed stays for a while, unless there is something new.
+    fn read(&mut self, to: i64, outcome: Outcome, now: i64) -> Outcome {
+        self.to = to;
+        if outcome.at.is_some() {
+            self.missed = Some((outcome.clone(), now + SHOW_MISSED));
+        }
+        match &self.missed {
+            Some((missed, until)) if outcome.state == State::Ok && now < *until => missed.clone(),
+            _ => outcome,
+        }
     }
 }
 
@@ -641,6 +686,29 @@ mod tests {
         let states: Vec<_> = monitor.status().entries.iter().map(|it| it.state).collect();
         assert_eq!(states, [State::Unknown, State::Paused]);
         assert_eq!(monitor.look(3).0.len(), 1);
+    }
+
+    #[test]
+    fn shows_for_a_while_what_a_log_said_during_sleep() {
+        let monitor = monitor(vec![ping("a")]);
+        let read = |state: State, at: Option<i64>, now: i64| {
+            let mut outcome = Outcome::new(state, "");
+            (outcome.at, outcome.read_to) = (at, Some(now));
+            monitor.inner.lock().unwrap().sources.clear();
+            monitor.inner.lock().unwrap().last_look = 0;
+            let (key, entries, _) = monitor.look(now).0.remove(0);
+            monitor.finish(&key, entries, vec![outcome], false, now);
+            monitor.status().overall
+        };
+        assert_eq!(read(State::Ok, None, 1_000), State::Ok);
+        assert_eq!(read(State::Warning, Some(5_000), 10_000), State::Warning);
+        assert_eq!(monitor.read_to("a"), Some(10_000));
+        assert_eq!(read(State::Ok, None, 15_000), State::Warning);
+        // Looking on purpose means that it was seen.
+        monitor.check_now(Some("a"));
+        assert_eq!(read(State::Ok, None, 16_000), State::Ok);
+        assert_eq!(read(State::Warning, Some(17_000), 18_000), State::Warning);
+        assert_eq!(read(State::Ok, None, 18_000 + SHOW_MISSED), State::Ok);
     }
 
     #[test]

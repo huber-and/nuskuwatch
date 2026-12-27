@@ -22,7 +22,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Backend, BackendCommand, Config, Detail, EntryStatus, Outcome, Status } from '../src/platform/backend';
 
 const minutes = (count: number) => Date.now() - count * 60_000;
-const outcome = (state: Outcome['state'], message: string, latencyMs: number | null = null, details: Detail[] = []): Outcome => ({ state, message, latencyMs, details });
+const outcome = (state: Outcome['state'], message: string, latencyMs: number | null = null, details: Detail[] = []): Outcome => ({ state, message, latencyMs, at: null, details });
 const detail = (name: string, state: Detail['state'], message: string, more: Partial<Detail> = {}): Detail => ({ name, state, message, link: null, workload: null, ...more });
 const entry = (id: string, group: string, kind: EntryStatus['kind'], result: Outcome | null, more: Partial<EntryStatus> = {}): EntryStatus => ({
   id, name: id, group, kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,

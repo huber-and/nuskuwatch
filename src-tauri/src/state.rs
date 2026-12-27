@@ -72,6 +72,11 @@ pub struct Outcome {
     /// Counts at once. Grafana has waited long enough before it fires.
     #[serde(skip)]
     pub certain: bool,
+    /// When it happened, if that was before the time a check usually looks at.
+    pub at: Option<i64>,
+    /// Up to when a log was read.
+    #[serde(skip)]
+    pub read_to: Option<i64>,
 }
 
 impl Outcome {
@@ -82,6 +87,8 @@ impl Outcome {
             latency_ms: None,
             details: Vec::new(),
             certain: false,
+            at: None,
+            read_to: None,
         }
     }
 

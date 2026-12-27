@@ -65,6 +65,9 @@ test('the popover follows the status and says why there is no log', async () => 
   const mock = await open('popover', (it) => (it.logProblem = 'NabuEdit not found'));
   await vi.waitFor(() => expect(button('Log').disabled).toBe(true));
   expect(button('Log').title).toBe('NabuEdit not found');
+  const [first] = mock.status.entries;
+  await mock.show({ entries: [{ ...first!, outcome: { ...first!.outcome!, message: '7 Zeilen', at: new Date(2026, 0, 1, 3, 15).getTime() } }] });
+  expect(text()).toContain('7 Zeilen um 03:15');
   await mock.show({ entries: [], overall: 'paused' });
   expect(text()).toContain('Noch nichts zu überwachen');
   await mock.show({ problem: 'line 3' });

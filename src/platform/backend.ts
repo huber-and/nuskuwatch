@@ -37,6 +37,8 @@ export interface Outcome {
   readonly state: State;
   readonly message: string;
   readonly latencyMs: number | null;
+  /** When it happened, if a check found it only later, such as after the computer slept. */
+  readonly at: number | null;
   readonly details: readonly Detail[];
 }
 

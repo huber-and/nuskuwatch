@@ -56,7 +56,7 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 - **Grafana** needs the token of a service account with the role *Viewer*. NuskuWatch reads the rules from an address that Grafana's
   own pages use, `/api/prometheus/grafana/api/v1/rules`. Paused rules do not count.
 - **Log lines** are counted by Loki. Only the newest three are fetched, and only when the limit is reached. The service account needs the right to query the data
-  source; without data source permissions in Grafana, *Viewer* has it. The time of a check should be at least its interval, or lines are missed.
+  source; without data source permissions in Grafana, *Viewer* has it. If the computer slept or was offline, the next check looks at the time in between, up to a day, in pieces as long as the time of the check. What it finds there stays visible for an hour, or until you choose *Check*. The time before the app started is not looked at.
 - **kubectl** is searched in the `PATH` and the usual folders, unless the settings name it. If a context asks for a sign-in, NuskuWatch leaves it alone until you choose *Check Now*,
   so that no login windows open in the background.
 - **Logs of workloads** need a NabuEdit that knows `--log`. NabuEdit uses the kubeconfig of its own settings, so the context has to exist there too.
