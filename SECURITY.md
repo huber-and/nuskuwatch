@@ -1,0 +1,29 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+Please report security issues **privately** to the maintainer, not as a public issue. Leave real secrets out of the report.
+Only the latest version is supported. This is a project of a single maintainer without a support commitment.
+
+## Threat Model
+
+NuskuWatch is a local app. It opens no port and has no server. What needs protection are the tokens and passwords of the user
+and the clusters the user can reach.
+
+**Secrets.** Tokens and passwords are kept in the keychain of the system. They are never written to the configuration and never handed
+back to the pages. A secret belongs to the server it was entered for: if the address changes to another one, it is not sent there.
+
+**Foreign content.** The pages show messages of servers, clusters and Grafana. None of it may run as code. The content security policy
+only allows scripts of the app itself.
+
+**Processes.** `kubectl`, `ping` and NabuEdit are started directly, without a shell. Hosts, contexts and names are passed as
+single arguments. `kubectl` is only used to read. Any other use is a security issue.
+
+**Certificates.** The TLS check also reads certificates that are not trusted, to say what is wrong with them. No data is sent over
+that connection. All other connections check the certificate.
+
+### Out of scope
+
+* Missing notarisation on macOS and the missing certificate on Windows.
+* Attacks that need control over the user's account, the configuration, the kubeconfig or the installed programs.
+* Vulnerabilities in `kubectl`, Kubernetes, Grafana, NabuEdit or the system's WebView.

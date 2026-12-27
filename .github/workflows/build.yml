@@ -1,0 +1,71 @@
+# Tests, then installers for macOS (universal) and Windows (x64, ARM64). A version tag attaches them to a draft
+# release. A manual run is a snapshot: the installers stay with the run and no release is touched.
+# Builds are not notarised: macOS carries an ad-hoc signature only, Windows none.
+
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  package:
+    needs: test
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin
+          - os: windows-latest
+            args: ""
+          - os: windows-11-arm
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Add macOS targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      # Processes and paths depend on the system, so they are tested on each of them.
+      - run: npm run build && cargo test --manifest-path src-tauri/Cargo.toml
+        shell: bash
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # Without a tag name the action neither creates nor changes a release.
+          tagName: ${{ github.ref_type == 'tag' && 'v__VERSION__' || '' }}
+          uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}
+          releaseName: NuskuWatch v__VERSION__
+          releaseBody: Unsigned builds, without a certificate of Apple or Microsoft.
+          releaseDraft: true
+          uploadUpdaterJson: false
+          args: ${{ matrix.args }}
