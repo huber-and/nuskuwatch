@@ -47,6 +47,12 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 - **Right-click** it to check now, mute notifications, open the settings or quit.
 - In the settings, *Test* tries an entry before you save it.
 
+## Updates
+
+NuskuWatch asks once whether it may look for a new version on GitHub, at the start and then once a day. The general settings can
+change that and also look at once. A new version is offered above the list. It is downloaded and installed only when you
+agree, and only if its signature is valid. The app then starts again.
+
 ## Good to know
 
 - **Windows** often hides new icons behind the arrow of the notification area. Drag the icon out, or turn it on in the taskbar settings.
@@ -63,7 +69,7 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 - **Ping** uses the `ping` of the system. Many servers do not answer it although they work.
 - Each Grafana instance and each namespace is asked once per interval, however many entries use it.
 - The configuration is `config.json` in the app's config folder. It holds no secrets and can be shared. If it is damaged, NuskuWatch says so and does not overwrite it.
-- There is no telemetry. The app only contacts what you enter.
+- There is no telemetry. The app only contacts what you enter, and GitHub if you let it look for new versions.
 
 ## Development
 
@@ -77,6 +83,11 @@ npm test
 cargo test --manifest-path src-tauri/Cargo.toml   # after npm run build
 npm run tauri build   # installers
 ```
+
+To release, push a tag such as `v0.1.0`. GitHub Actions attaches the installers to a draft release. Publishing the draft offers it
+to the installed apps. Updates are signed: the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in `src-tauri/tauri.conf.json`. Without the same private key, installed
+apps accept no further updates. A build without a public key does not look for any.
 
 In a debug build, `NUSKUWATCH_TRIAL=<folder>` uses the `config.json` of that folder and keeps secrets in memory only.
 

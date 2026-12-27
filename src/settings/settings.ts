@@ -17,9 +17,10 @@
  */
 
 import { locale, t } from '../core/i18n';
-import { call, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
+import { call, on, type Config, type ConfigView, type Entry, type Grafana, type Kind, type Updates } from '../platform/backend';
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
+import { installHint, installLabel, updateText } from '../ui/updates';
 import { KIND_LABELS, newCheck, summary } from './checks';
 import { editEntry, secretOptions } from './entry-dialog';
 
@@ -30,6 +31,11 @@ notice.hidden = true;
 
 let view: ConfigView;
 let panel = 0;
+let updates: Updates | undefined;
+/** The user has just looked. */
+let upToDate = false;
+const versionBar = element('div', 'bar version');
+versionBar.setAttribute('role', 'status');
 
 const PANELS: ReadonlyArray<{ readonly title: string; readonly build: () => HTMLElement[] }> = [
   { title: t('Einträge', 'Entries'), build: entriesPanel },
@@ -221,6 +227,7 @@ function grafanaPanel(): HTMLElement[] {
 
 function generalPanel(): HTMLElement[] {
   const { settings } = view.config;
+  const { supported } = updates!;
   const found = t('wird gesucht', 'found by itself');
   const fields = new Fields();
   fields.choice('language', t('Sprache', 'Language'), settings.language, { system: t('Wie das System', 'Like the system'), de: 'Deutsch', en: 'English' });
@@ -228,9 +235,15 @@ function generalPanel(): HTMLElement[] {
   fields.number('failures', t('Fehlversuche bis zur Störung', 'Failures until something is down'), settings.failures, 1, 20);
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
   fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), view.autostart);
+  if (supported) fields.tick('updates', t('Täglich nach neuen Versionen suchen', 'Look for new versions every day'), settings.updateCheck === 'on');
   fields.text('kubectl', 'kubectl', settings.kubectl, { placeholder: found });
   fields.text('kubeconfig', 'kubeconfig', settings.kubeconfig, { placeholder: '~/.kube/config' });
   fields.text('nabuedit', 'NabuEdit', settings.nabuedit, { placeholder: found });
+  const updateCheck = () => {
+    if (supported && fields.ticked('updates')) return 'on';
+    // Saving something else is no answer to the question.
+    return settings.updateCheck === 'on' && supported ? 'off' : settings.updateCheck;
+  };
   const form = element('form');
   const submit = element('button', 'primary', t('Sichern', 'Save'));
   const bar = element('div', 'bar');
@@ -246,6 +259,7 @@ function generalPanel(): HTMLElement[] {
           interval: fields.numberOf('interval')!,
           failures: fields.numberOf('failures')!,
           notifications: fields.ticked('notifications'),
+          updateCheck: updateCheck(),
           kubectl: fields.value('kubectl'),
           kubeconfig: fields.value('kubeconfig'),
           nabuedit: fields.value('nabuedit'),
@@ -254,7 +268,34 @@ function generalPanel(): HTMLElement[] {
       if ((await call('language')) !== locale()) location.reload();
     });
   });
-  return [form, element('p', 'path', view.path)];
+  showUpdates(updates!);
+  return [form, versionBar, element('p', 'path', view.path)];
 }
+
+function showUpdates(next: Updates): void {
+  // Answered in the list meanwhile. Saving the old settings would undo that.
+  if (updates?.ask && !next.ask) void run(load);
+  updates = next;
+  versionBar.hidden = !next.supported;
+  const text = updateText(next) ?? (upToDate && !next.step
+    ? t(`NuskuWatch ${next.current} ist aktuell.`, `NuskuWatch ${next.current} is up to date.`)
+    : `NuskuWatch ${next.current}`);
+  const button = element('button', '', next.version ? installLabel() : t('Nach Updates suchen', 'Check for updates'));
+  button.type = 'button';
+  button.title = next.version ? installHint() : '';
+  button.disabled = next.step !== null;
+  button.addEventListener('click', () => void run(next.version ? () => call('install_update') : checkUpdates));
+  versionBar.replaceChildren(element('span', '', text), button);
+}
+
+async function checkUpdates(): Promise<void> {
+  upToDate = false;
+  await call('check_updates');
+  upToDate = true;
+  showUpdates(await call('updates'));
+}
+
+await on('updates', showUpdates);
+updates = await call('updates');
 
 await load();

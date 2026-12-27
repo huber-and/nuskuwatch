@@ -48,10 +48,21 @@ pub struct Settings {
     /// Failures in a row until an entry is down.
     pub failures: u32,
     pub notifications: bool,
+    /// Whether to look for new versions by itself.
+    pub update_check: UpdateCheck,
     /// Empty: found by itself. The same goes for the next two.
     pub kubectl: String,
     pub kubeconfig: String,
     pub nabuedit: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateCheck {
+    /// Not answered yet.
+    Ask,
+    On,
+    Off,
 }
 
 impl Default for Settings {
@@ -61,6 +72,7 @@ impl Default for Settings {
             interval: 60,
             failures: 2,
             notifications: true,
+            update_check: UpdateCheck::Ask,
             kubectl: String::new(),
             kubeconfig: String::new(),
             nabuedit: String::new(),

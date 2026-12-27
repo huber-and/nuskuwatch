@@ -18,9 +18,10 @@
 
 import { t } from '../core/i18n';
 import { duration, grouped, isProblem, STATE_LABELS, timeOfDay } from '../core/states';
-import { call, on, type Detail, type EntryStatus, type Status } from '../platform/backend';
+import { call, on, type Detail, type EntryStatus, type Status, type Updates } from '../platform/backend';
 import { element } from '../ui/dom';
 import { lamp } from '../ui/lamp';
+import { installHint, installLabel, updateText } from '../ui/updates';
 
 const content = document.getElementById('content')!;
 const head = element('header');
@@ -28,7 +29,10 @@ const list = element('div', 'list');
 const notice = element('div', 'notice');
 notice.setAttribute('role', 'alert');
 notice.hidden = true;
-content.append(head, notice, list);
+/** Offers a new version, or asks whether to look for some. */
+const offer = element('div', 'offer');
+offer.hidden = true;
+content.append(head, offer, notice, list);
 
 /** Entries whose details the user has opened or closed. The others show them while something is wrong. */
 const toggled = new Map<string, boolean>();
@@ -165,11 +169,26 @@ function describe(entry: EntryStatus): string {
   return parts.join(' · ');
 }
 
+function showUpdates(updates: Updates): void {
+  const text = updateText(updates);
+  offer.hidden = !text && !updates.ask;
+  if (text) {
+    const install = button(installLabel(), installHint(), () => call('install_update'));
+    offer.replaceChildren(element('span', '', text), ...(updates.step ? [] : [install]));
+  } else if (updates.ask) {
+    const answer = (label: string, on: boolean) => button(label, '', () => call('allow_updates', { on }));
+    const question = element('span', '', t('Täglich bei GitHub nach einer neuen Version suchen?', 'Look for a new version on GitHub every day?'));
+    question.title = t('Installiert wird nur, was du bestätigst. Das lässt sich in den Einstellungen ändern.', 'Nothing is installed without your consent. You can change this in the settings.');
+    offer.replaceChildren(question, answer(t('Ja', 'Yes'), true), answer(t('Nein', 'No'), false));
+  }
+  fit();
+}
+
 let height = 0;
 
 /** The window is as high as its content, up to a limit that the backend sets. */
 function fit(): void {
-  const wanted = Math.ceil(head.offsetHeight + (notice.hidden ? 0 : notice.offsetHeight) + list.scrollHeight);
+  const wanted = Math.ceil(head.offsetHeight + offer.offsetHeight + notice.offsetHeight + list.scrollHeight);
   if (wanted === height) return;
   height = wanted;
   void call('resize_popover', { height });
@@ -191,8 +210,10 @@ await on('status', (next) => {
   render();
 });
 await on('config', () => void lookForNabuEdit());
+await on('updates', showUpdates);
 status = await call('status');
 render();
+showUpdates(await call('updates'));
 await lookForNabuEdit();
 window.addEventListener('focus', () => {
   render();

@@ -22,6 +22,9 @@ single arguments. `kubectl` is only used to read. Any other use is a security is
 **Certificates.** The TLS check also reads certificates that are not trusted, to say what is wrong with them. No data is sent over
 that connection. All other connections check the certificate.
 
+**Updates.** The app only installs updates that carry a valid signature, and only when the user agrees. A way to make it install
+anything else is a security issue.
+
 ### Out of scope
 
 * Missing notarisation on macOS and the missing certificate on Windows.

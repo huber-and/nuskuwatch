@@ -150,3 +150,51 @@ test('a broken file is shown and left alone', async () => {
   expect(document.querySelector('nav')).toBeNull();
   expect(called(mock, 'save_config')).toEqual([]);
 });
+
+test('the popover asks once whether to look for new versions', async () => {
+  const mock = await open('popover', (it) => (it.updates = { ...it.updates, ask: true }));
+  expect(text()).toContain('nach einer neuen Version suchen?');
+  button('Ja').click();
+  await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.offer')!.hidden).toBe(true));
+  expect(called(mock, 'allow_updates')).toEqual([{ on: true }]);
+});
+
+test('a new version is installed only on request', async () => {
+  const mock = await open('popover');
+  expect(document.querySelector<HTMLElement>('.offer')!.hidden).toBe(true);
+  await mock.showUpdates({ version: '0.2.0' });
+  expect(text()).toContain('NuskuWatch 0.2.0 ist verfügbar.');
+  expect(called(mock, 'install_update')).toEqual([]);
+  button('Installieren').click();
+  await vi.waitFor(() => expect(text()).toContain('Lade Update … 42 %'));
+  expect(called(mock, 'install_update')).toHaveLength(1);
+  expect(button('Installieren')).toBeUndefined();
+});
+
+test('the settings look for a new version', async () => {
+  const mock = await open('settings');
+  button('Allgemein').click();
+  button('Nach Updates suchen').click();
+  await vi.waitFor(() => expect(text()).toContain('NuskuWatch 0.1.0 ist aktuell.'));
+  mock.newVersion = '0.2.0';
+  button('Nach Updates suchen').click();
+  await vi.waitFor(() => expect(button('Installieren')).toBeDefined());
+});
+
+test('saving other settings does not answer the question about updates', async () => {
+  const mock = await open('settings', (it) => {
+    it.updates = { ...it.updates, ask: true };
+    it.config = { ...it.config, settings: { ...it.config.settings, updateCheck: 'ask' } };
+  });
+  button('Allgemein').click();
+  button('Sichern').click();
+  await vi.waitFor(() => expect(called(mock, 'save_config')).toHaveLength(1));
+  expect(mock.config.settings.updateCheck).toBe('ask');
+});
+
+test('a build without a key says nothing about updates', async () => {
+  await open('settings', (it) => (it.updates = { ...it.updates, supported: false }));
+  button('Allgemein').click();
+  expect(document.querySelector('[name="updates"]')).toBeNull();
+  expect(document.querySelector<HTMLElement>('.version')!.hidden).toBe(true);
+});

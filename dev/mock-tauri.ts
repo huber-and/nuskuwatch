@@ -19,7 +19,7 @@
 // Stands in for the Tauri backend when a page runs in a plain browser (`npm run dev`) or in a test.
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Backend, BackendCommand, Config, Detail, EntryStatus, Outcome, Status } from '../src/platform/backend';
+import type { Backend, BackendCommand, Config, Detail, EntryStatus, Outcome, Status, Updates } from '../src/platform/backend';
 
 const minutes = (count: number) => Date.now() - count * 60_000;
 const outcome = (state: Outcome['state'], message: string, latencyMs: number | null = null, details: Detail[] = []): Outcome => ({ state, message, latencyMs, at: null, details });
@@ -56,18 +56,25 @@ export const mock = {
   } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, kubectl: '', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, updateCheck: 'off', kubectl: '', kubeconfig: '', nabuedit: '' },
     grafana: [{ id: 'g', name: 'Grafana', url: 'https://grafana.example.com' }],
     entries: [
       { id: 'a', name: 'Portal', group: 'Test', paused: false, link: '', check: { type: 'http', url: 'https://test.example.com', head: false, status: '', contains: '', jsonPath: 'status', jsonValue: 'UP', slowMs: 0, auth: 'bearer', user: '' } },
       { id: 'b', name: 'Shop', group: 'Prod', paused: false, link: '', check: { type: 'workloads', context: 'prod', namespace: 'shop', names: ['deployment/web'] } },
     ],
   } as Config,
+  updates: { supported: true, ask: false, current: '0.1.0', version: null, step: null, percent: null } as Updates,
+  /** What the check for updates finds. */
+  newVersion: null as string | null,
   problem: null as string | null,
   secrets: ['grafana:g', 'check:a'],
   async show(status: Partial<Status>): Promise<void> {
     mock.status = { ...mock.status, ...status };
     await emit('status', mock.status);
+  },
+  async showUpdates(updates: Partial<Updates>): Promise<void> {
+    mock.updates = { ...mock.updates, ...updates };
+    await emit('updates', mock.updates);
   },
 };
 
@@ -94,6 +101,10 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   show_settings: () => undefined,
   hide_popover: () => undefined,
   resize_popover: () => undefined,
+  updates: () => mock.updates,
+  allow_updates: () => void mock.showUpdates({ ask: false }),
+  check_updates: () => void mock.showUpdates({ version: mock.newVersion }),
+  install_update: () => void mock.showUpdates({ step: 'downloading', percent: 42 }),
 };
 
 mockWindows('main');

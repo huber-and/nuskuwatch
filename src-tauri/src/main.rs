@@ -28,6 +28,7 @@ mod process;
 mod secrets;
 mod state;
 mod tray;
+mod updates;
 mod windows;
 
 use std::collections::HashMap;
@@ -42,12 +43,13 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
-use config::{Config, Entry};
+use config::{Config, Entry, UpdateCheck};
 use kubectl::Kubectl;
 use lang::t;
 use monitor::{Monitor, Status};
 use secrets::Secrets;
 use state::{Detail, Outcome};
+use updates::Updates;
 
 pub type Monitoring = Arc<Monitor>;
 
@@ -99,6 +101,7 @@ fn apply(app: &AppHandle, config: Config) {
     tray::refresh_menu(app);
     publish(app);
     let _ = app.emit("config", ());
+    updates::publish(app);
 }
 
 fn choose_language(setting: &str) {
@@ -318,6 +321,33 @@ fn resize_popover(app: AppHandle, height: f64) {
     windows::resize_popover(&app, height);
 }
 
+#[tauri::command]
+fn updates(app: AppHandle) -> updates::View {
+    updates::view(&app)
+}
+
+/// The answer to whether the app may look for new versions by itself.
+#[tauri::command(async)]
+fn allow_updates(app: AppHandle, on: bool) -> Result<(), String> {
+    let mut config = app.state::<Monitoring>().config();
+    config.settings.update_check = if on {
+        UpdateCheck::On
+    } else {
+        UpdateCheck::Off
+    };
+    store(&app, config)
+}
+
+#[tauri::command]
+async fn check_updates(app: AppHandle) -> Result<(), String> {
+    updates::check(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    updates::install(&app).await
+}
+
 /// For trying things out: another folder, and secrets that are gone with the app.
 fn trial_folder() -> Option<PathBuf> {
     std::env::var_os("NUSKUWATCH_TRIAL")
@@ -341,6 +371,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
@@ -349,6 +380,7 @@ fn main() {
         )
         .manage(windows::Popover::default())
         .manage(Published::default())
+        .manage(Updates::default())
         .invoke_handler(tauri::generate_handler![
             language,
             status,
@@ -367,7 +399,11 @@ fn main() {
             kube_workloads,
             show_settings,
             hide_popover,
-            resize_popover
+            resize_popover,
+            updates,
+            allow_updates,
+            check_updates,
+            install_update
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -397,6 +433,7 @@ fn main() {
                 windows::show_settings(handle)?;
             }
 
+            tauri::async_runtime::spawn(updates::run(handle.clone()));
             let (publisher, teller) = (handle.clone(), handle.clone());
             tauri::async_runtime::spawn(monitor.run(
                 move || publish(&publisher),

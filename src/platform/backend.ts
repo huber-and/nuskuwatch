@@ -67,11 +67,24 @@ export interface Status {
   readonly problem: string | null;
 }
 
+export interface Updates {
+  /** A build without a public key cannot verify updates, so it does not look for any. */
+  readonly supported: boolean;
+  /** The user has not said yet whether the app may look by itself. */
+  readonly ask: boolean;
+  readonly current: string;
+  /** The new version, if there is one. */
+  readonly version: string | null;
+  readonly step: 'checking' | 'downloading' | 'installing' | null;
+  readonly percent: number | null;
+}
+
 export interface Settings {
   language: string;
   interval: number;
   failures: number;
   notifications: boolean;
+  updateCheck: 'ask' | 'on' | 'off';
   kubectl: string;
   kubeconfig: string;
   nabuedit: string;
@@ -184,6 +197,11 @@ export interface Backend {
   show_settings: [void, void];
   hide_popover: [void, void];
   resize_popover: [{ height: number }, void];
+  updates: [void, Updates];
+  allow_updates: [{ on: boolean }, void];
+  check_updates: [void, void];
+  /** Restarts the app if it works. */
+  install_update: [void, void];
 }
 
 export type BackendCommand = keyof Backend;
@@ -195,6 +213,7 @@ export function call<K extends BackendCommand>(command: K, ...args: Backend[K][0
 export interface Events {
   status: Status;
   config: null;
+  updates: Updates;
 }
 
 export async function on<K extends keyof Events>(event: K, handler: (payload: Events[K]) => void): Promise<void> {
@@ -205,5 +224,5 @@ export async function on<K extends keyof Events>(event: K, handler: (payload: Ev
 export const BACKEND_COMMANDS = Object.keys({
   language: 1, status: 1, check_now: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
   try_entry: 1, open_link: 1, open_log: 1, log_problem: 1, kube_contexts: 1, kube_namespaces: 1, kube_workloads: 1,
-  show_settings: 1, hide_popover: 1, resize_popover: 1,
+  show_settings: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

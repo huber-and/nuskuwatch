@@ -72,6 +72,8 @@ button.sure { border-color: var(--down); color: var(--down); }
 .popover header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; background: var(--chrome); border-bottom: 1px solid var(--border); }
 .popover h1 { flex: 1; font-size: 13px; }
 .popover .notice { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.popover .offer { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.offer span { flex: 1; }
 .popover .list { flex: 1; min-height: 0; overflow-y: auto; }
 .popover h2 { padding: 8px 10px 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .popover article { padding: 5px 10px; }
@@ -111,6 +113,7 @@ button.sure { border-color: var(--down); color: var(--down); }
 .words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .words span { color: var(--muted); font-size: 12px; }
+.version { align-items: center; padding-top: 12px; border-top: 1px solid var(--border); }
 .settings form > .bar { margin-top: 14px; }
 
 .fields { display: grid; gap: 9px; }
