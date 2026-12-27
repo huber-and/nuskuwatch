@@ -54,7 +54,7 @@ async fn check_with(
     let start = Instant::now();
     let stream = match tcp::connect(host, port).await {
         Ok(stream) => stream,
-        Err(outcome) => return outcome,
+        Err(outcome) => return *outcome,
     };
     let recorder = Arc::new(Recorder {
         verifier,

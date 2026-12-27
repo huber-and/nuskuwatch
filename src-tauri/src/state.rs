@@ -74,6 +74,9 @@ pub struct Outcome {
     pub certain: bool,
     /// When it happened, if that was before the time a check usually looks at.
     pub at: Option<i64>,
+    /// The page behind it, if only the check knows it.
+    #[serde(skip)]
+    pub link: Option<String>,
     /// Up to when a log was read.
     #[serde(skip)]
     pub read_to: Option<i64>,
@@ -88,6 +91,7 @@ impl Outcome {
             details: Vec::new(),
             certain: false,
             at: None,
+            link: None,
             read_to: None,
         }
     }

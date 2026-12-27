@@ -42,7 +42,8 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 
 ## Using it
 
-- **Click** the icon for the list, with problems first. A click on an entry opens its address.
+- **Click** the icon for the list, with problems first. A click on an entry opens its address, in Grafana the
+  alert rules or the log lines, unless you give it a link of its own.
 - **Open the app again**, for example with Spotlight, to see the list when the icon is hidden.
 - **Right-click** it to check now, mute notifications, open the settings or quit.
 - In the settings, *Test* tries an entry before you save it.

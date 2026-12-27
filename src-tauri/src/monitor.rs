@@ -219,7 +219,7 @@ impl Monitor {
         let inner = self.inner.lock().unwrap();
         let entry = inner.config.entries.iter().find(|it| it.id == id)?;
         match detail {
-            None => link_of(entry, &inner.config),
+            None => inner.link_of(entry),
             Some(index) => {
                 let outcome = inner.tracks.get(id)?.last.as_ref()?;
                 outcome.details.get(index)?.link.clone()
@@ -546,8 +546,29 @@ impl Inner {
             checking: !entry.paused && source.is_some_and(|it| it.running),
             unconfirmed: track.is_some_and(Track::is_unconfirmed),
             outcome,
-            link: link_of(entry, &self.config),
+            link: self.link_of(entry),
             has_log: entry.log.is_some() || only_workload,
+        }
+    }
+
+    fn link_of(&self, entry: &Entry) -> Option<String> {
+        if !entry.link.is_empty() {
+            return Some(entry.link.clone());
+        }
+        let grafana = |instance: &str| {
+            let instance = self.config.instance(instance)?;
+            Some(instance.url.trim_end_matches('/').to_string())
+        };
+        match &entry.check {
+            Check::Http(http) => Some(http.url.clone()),
+            Check::Grafana { instance, .. } => Some(grafana(instance)? + "/alerting/list"),
+            Check::Loki(loki) => {
+                let last = self.tracks.get(&entry.id).and_then(|it| it.last.as_ref());
+                // Without an answer yet, the data source is not known.
+                let known = last.and_then(|it| it.link.clone());
+                known.or_else(|| Some(grafana(&loki.instance)? + "/explore"))
+            }
+            _ => None,
         }
     }
 }
@@ -559,20 +580,6 @@ fn source_of(entry: &Entry) -> String {
         } => format!("kube:{context}\n{namespace}"),
         Check::Grafana { instance, .. } => format!("grafana:{instance}"),
         _ => format!("check:{}", entry.id),
-    }
-}
-
-fn link_of(entry: &Entry, config: &Config) -> Option<String> {
-    if !entry.link.is_empty() {
-        return Some(entry.link.clone());
-    }
-    match &entry.check {
-        Check::Http(http) => Some(http.url.clone()),
-        Check::Grafana { instance, .. } => {
-            let url = config.instance(instance)?.url.trim_end_matches('/');
-            Some(format!("{url}/alerting/list"))
-        }
-        _ => None,
     }
 }
 
@@ -595,6 +602,33 @@ mod tests {
             ..Config::default()
         };
         Monitor::new(Ok(config), Secrets::new(true))
+    }
+
+    #[test]
+    fn a_log_check_links_to_its_lines() {
+        let loki = json!({ "type": "loki", "instance": "g", "source": "", "query": "{a=\"b\"}", "minutes": 5, "warning": 1, "down": 0 });
+        let mut own = entry("own", loki.clone());
+        own.link = "https://own.example.com".into();
+        let monitor = monitor(vec![entry("a", loki), own]);
+        monitor.inner.lock().unwrap().config.grafana = vec![crate::config::Grafana {
+            id: "g".into(),
+            name: "g".into(),
+            url: "https://g.example.com/".into(),
+        }];
+        let link = |id| monitor.link(id, None).unwrap();
+        assert_eq!(link("a"), "https://g.example.com/explore");
+        let mut track = Track::new(0);
+        let mut outcome = Outcome::new(State::Ok, "");
+        outcome.link = Some("https://g.example.com/explore?panes=1".into());
+        track.last = Some(outcome);
+        monitor
+            .inner
+            .lock()
+            .unwrap()
+            .tracks
+            .insert("a".into(), track);
+        assert_eq!(link("a"), "https://g.example.com/explore?panes=1");
+        assert_eq!(link("own"), "https://own.example.com");
     }
 
     fn ping(id: &str) -> Entry {

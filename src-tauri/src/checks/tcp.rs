@@ -34,11 +34,11 @@ pub async fn check(host: &str, port: u16) -> Outcome {
             t(format!("Port {port} offen"), format!("Port {port} open")),
         )
         .latency(start.elapsed()),
-        Err(outcome) => outcome,
+        Err(outcome) => *outcome,
     }
 }
 
-pub async fn connect(host: &str, port: u16) -> Result<TcpStream, Outcome> {
+pub async fn connect(host: &str, port: u16) -> Result<TcpStream, Box<Outcome>> {
     let error = match timeout(TIMEOUT, TcpStream::connect((host, port))).await {
         Ok(Ok(stream)) => return Ok(stream),
         Ok(Err(error)) if error.kind() == ErrorKind::ConnectionRefused => t(
@@ -48,7 +48,8 @@ pub async fn connect(host: &str, port: u16) -> Result<TcpStream, Outcome> {
         Ok(Err(error)) => error.to_string(),
         Err(_) => t("Keine Antwort", "No answer").into(),
     };
-    Err(offline().unwrap_or_else(|| Outcome::new(State::Down, error)))
+    let outcome = offline().unwrap_or_else(|| Outcome::new(State::Down, error));
+    Err(Box::new(outcome))
 }
 
 #[cfg(test)]

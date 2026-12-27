@@ -109,6 +109,7 @@ async fn count_and_judge(
     // The threshold is the user's own. A second look would find the same lines.
     outcome.certain = true;
     outcome.read_to = Some(now);
+    outcome.link = explore(instance, &source.uid, loki, (now - end + length) / 60_000);
     if state != State::Ok {
         outcome.at = (end < now).then_some(end);
         let params = [
@@ -121,9 +122,8 @@ async fn count_and_judge(
         let path = format!("{api}/query_range");
         // The count stands, even if the lines cannot be had.
         let lines = ask(instance, token, &path, &params).await;
-        let link = explore(instance, &source.uid, loki, (now - end + length) / 60_000);
         outcome.details = lines
-            .map(|answer| lines_in(&answer, state, link.as_deref()))
+            .map(|answer| lines_in(&answer, state, outcome.link.as_deref()))
             .unwrap_or_default();
     }
     Ok(outcome)
@@ -373,6 +373,8 @@ mod tests {
         let since = Some(NOW - 302_000);
         let outcome = check(&loki(100, 0), &instance(&url), Some("a"), since, NOW).await;
         assert_eq!((outcome.state, outcome.at), (State::Ok, None));
+        // The page is there even if nothing is wrong.
+        assert!(outcome.link.unwrap().contains("/explore?"));
         requests.recv().unwrap();
         assert!(requests.recv().unwrap().contains("302s"));
     }

@@ -94,13 +94,16 @@ function render(): void {
   fit();
 }
 
+/** Without the parameters. In Grafana they hold a whole query. */
+const address = (link: string) => link.split('?')[0]!;
+
 function row(entry: EntryStatus): HTMLElement {
   const { id, outcome } = entry;
   const node = element('article', entry.state);
   node.dataset.id = id;
   const line = element('div', 'line');
   // A button only where a click does something.
-  const name = entry.link ? button(entry.name, t(`${entry.link} öffnen`, `Open ${entry.link}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
+  const name = entry.link ? button(entry.name, t(`${address(entry.link)} öffnen`, `Open ${address(entry.link)}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
   name.classList.add('name');
   line.append(lamp(entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
