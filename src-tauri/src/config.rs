@@ -177,6 +177,12 @@ pub struct Loki {
     /// From how many lines on. Zero: never. The same goes for `down`.
     pub warning: u64,
     pub down: u64,
+    /// Added to the query in the link to Grafana only, such as `| logfmt | line_format "{{.msg}}"`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub format: String,
+    /// The labels Grafana shows in front of each line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 fn warn_days() -> u32 {
@@ -351,6 +357,14 @@ impl Entry {
                     return Err(t(
                         "Die Abfrage muss mit {…} beginnen, z. B. {app=\"shop\"} |= \"ERROR\"",
                         "The query must begin with {…}, such as {app=\"shop\"} |= \"ERROR\"",
+                    )
+                    .into());
+                }
+                let format = loki.format.trim();
+                if !format.is_empty() && !format.starts_with('|') {
+                    return Err(t(
+                        "Das Format muss mit | beginnen, z. B. | logfmt | line_format \"{{.msg}}\"",
+                        "The format must begin with |, such as | logfmt | line_format \"{{.msg}}\"",
                     )
                     .into());
                 }
@@ -549,6 +563,12 @@ pub mod tests {
         assert!(!valid("ERROR", 5, 1));
         assert!(!valid(r#"{a="b"}"#, 0, 1));
         assert!(!valid(r#"{a="b"}"#, 5, 0));
+        let formatted = |format: &str| {
+            let check = json!({ "type": "loki", "instance": "g", "query": "{a=\"b\"}", "minutes": 5, "warning": 1, "down": 0, "format": format });
+            entry("a", check).validate(&instances).is_ok()
+        };
+        assert!(formatted("") && formatted(" | logfmt"));
+        assert!(!formatted("logfmt"));
     }
 
     #[test]

@@ -132,6 +132,10 @@ export type Check =
       readonly minutes: number;
       readonly warning: number;
       readonly down: number;
+      /** Added to the query in the link to Grafana only. */
+      readonly format?: string;
+      /** The labels Grafana shows in front of each line. */
+      readonly fields?: readonly string[];
     };
 
 export interface Entry {

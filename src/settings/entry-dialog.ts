@@ -244,6 +244,8 @@ function lokiForm(check: Extract<Check, { type: 'loki' }>, config: Config): Chec
   fields.number('minutes', t('Zeitraum in Minuten', 'Time in minutes'), check.minutes, 1, 1440);
   fields.number('warning', t('Warnung ab Zeilen', 'Warning from lines'), check.warning || undefined, 1, 1_000_000, never);
   fields.number('down', t('Störung ab Zeilen', 'Failure from lines'), check.down || undefined, 1, 1_000_000, never);
+  fields.area('format', t('Format im Link', 'Format in the link'), check.format ?? '', t('Nur für die Anzeige in Grafana, z. B. | logfmt | line_format "{{.msg}}". Die Zählung bleibt gleich.', 'Only for the page in Grafana, such as | logfmt | line_format "{{.msg}}". The count stays the same.'));
+  fields.text('fields', t('Labels vor der Zeile', 'Labels before the line'), (check.fields ?? []).join(', '), { hint: t('Mit Komma getrennt, z. B. service_name, pod', 'Separated by commas, such as service_name, pod') });
   return {
     nodes: [fields.node],
     read: () => ({
@@ -254,6 +256,8 @@ function lokiForm(check: Extract<Check, { type: 'loki' }>, config: Config): Chec
       minutes: fields.numberOf('minutes')!,
       warning: fields.numberOf('warning') ?? 0,
       down: fields.numberOf('down') ?? 0,
+      format: fields.value('format').trim(),
+      fields: fields.value('fields').split(',').map((name) => name.trim()).filter(Boolean),
     }),
   };
 }

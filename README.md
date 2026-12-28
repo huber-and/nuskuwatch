@@ -77,6 +77,8 @@ agree, and only if its signature is valid. The app then starts again.
   own pages use, `/api/prometheus/grafana/api/v1/rules`. Paused rules do not count.
 - **Log lines** are counted by Loki. Only the newest three are fetched, and only when the limit is reached. The service account needs the right to query the data
   source; without data source permissions in Grafana, *Viewer* has it. If the computer slept or was offline, the next check looks at the time in between, up to a day, in pieces as long as the time of the check. What it finds there stays visible for an hour, or until you choose *Check*. The time before the app started is not looked at.
+- **The link of a log entry** opens the lines in Grafana Explore. *Format in the link* is LogQL that is added to the query there, such as
+  `| logfmt | line_format "{{.msg}}"`; the count does not use it. *Labels before the line* needs Grafana 11.6 or newer.
 - **kubectl** is searched in the `PATH` and the usual folders, unless the settings name it. If a context asks for a sign-in, NuskuWatch leaves it alone until you choose *Check Now*,
   so that no login windows open in the background.
 - **Logs of workloads** need a NabuEdit that knows `--log`. NabuEdit uses the kubeconfig of its own settings, so the context has to exist there too.

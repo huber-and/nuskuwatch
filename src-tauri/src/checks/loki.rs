@@ -32,6 +32,8 @@ const SHOWN: usize = 3;
 const MAX_LINE: usize = 200;
 /// A check comes a little late without having missed anything.
 const LATE: i64 = 60_000;
+/// The name Grafana gives the line itself among the fields.
+const LINE: &str = "___LOG_LINE_BODY___";
 /// How far to look back after a long sleep.
 const DAY: i64 = 24 * 60 * 60_000;
 
@@ -247,11 +249,21 @@ fn lines_in(answer: &[u8], state: State, link: Option<&str>) -> Vec<Detail> {
 /// The page of Grafana that shows the lines.
 fn explore(instance: &Grafana, uid: &str, loki: &Loki, minutes: i64) -> Option<String> {
     let source = json!({ "type": "loki", "uid": uid });
-    let panes = json!({ "nusku": {
+    // On a line of its own, in case the query ends with a comment.
+    let query = format!("{}\n{}", loki.query.trim(), loki.format.trim());
+    let mut pane = json!({
         "datasource": uid,
-        "queries": [{ "refId": "A", "expr": loki.query.trim(), "datasource": source }],
+        "queries": [{ "refId": "A", "expr": query.trim(), "datasource": source }],
         "range": { "from": format!("now-{}m", (minutes + 5).max(60)), "to": "now" },
-    }});
+    });
+    if !loki.fields.is_empty() {
+        // Grafana shows nothing but the fields, unless the line is one of them.
+        let shown = loki.fields.iter().map(String::as_str).chain([LINE]);
+        let shown: Vec<_> = shown.collect();
+        pane["panelsState"] =
+            json!({ "logs": { "visualisationType": "logs", "displayedFields": shown } });
+    }
+    let panes = json!({ "nusku": pane });
     let page = format!("{}/explore", instance.url.trim_end_matches('/'));
     let params = [("schemaVersion", "1"), ("panes", &panes.to_string())];
     Url::parse_with_params(&page, params).ok().map(Into::into)
@@ -279,6 +291,8 @@ mod tests {
             minutes: 5,
             warning,
             down,
+            format: String::new(),
+            fields: Vec::new(),
         }
     }
 
@@ -377,6 +391,48 @@ mod tests {
         assert!(outcome.link.unwrap().contains("/explore?"));
         requests.recv().unwrap();
         assert!(requests.recv().unwrap().contains("302s"));
+    }
+
+    #[test]
+    fn the_link_carries_the_format() {
+        let panes = |loki: &Loki| -> Value {
+            let link = explore(&instance("https://g.example.com/"), "l-1", loki, 5).unwrap();
+            let link = Url::parse(&link).unwrap();
+            let (_, panes) = link
+                .query_pairs()
+                .find(|(name, _)| name == "panes")
+                .unwrap();
+            serde_json::from_str(&panes).unwrap()
+        };
+        let mut loki = loki(1, 0);
+        let plain = panes(&loki);
+        assert_eq!(plain["nusku"]["queries"][0]["expr"], loki.query);
+        assert!(plain["nusku"].get("panelsState").is_none());
+
+        loki.format = " | logfmt | line_format `{{.msg}}`\n".into();
+        loki.fields = vec!["pod".into()];
+        let formatted = panes(&loki);
+        assert_eq!(
+            formatted["nusku"]["queries"][0]["expr"],
+            "{app=\"shop\"} |= \"ERROR\"\n| logfmt | line_format `{{.msg}}`"
+        );
+        assert_eq!(
+            formatted["nusku"]["panelsState"]["logs"]["displayedFields"],
+            json!(["pod", LINE])
+        );
+    }
+
+    #[tokio::test]
+    async fn the_format_does_not_change_what_is_counted() {
+        let answers = [SOURCES, COUNT, LINES].map(|body| ("200 OK", body.into()));
+        let (url, requests) = serve(answers.into());
+        let mut loki = loki(1, 0);
+        loki.format = "| logfmt".into();
+        let outcome = check(&loki, &instance(&url), Some("a"), None, NOW).await;
+        assert!(outcome.link.unwrap().contains("logfmt"));
+        for _ in 0..3 {
+            assert!(!requests.recv().unwrap().contains("logfmt"));
+        }
     }
 
     #[test]

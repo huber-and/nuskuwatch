@@ -87,11 +87,13 @@ test('a log check starts with a limit, and an empty limit means never', async ()
   await vi.waitFor(() => expect(field('query')).not.toBeNull());
   field('name').value = 'Fehler';
   field('query').value = '{app="shop"} |= "ERROR"';
+  field('format').value = ' | logfmt ';
+  field('fields').value = 'service_name, pod,';
   button('Sichern', document.querySelector('dialog')!).click();
   await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
   expect(mock.config.entries.at(-1)).toMatchObject({
     name: 'Fehler', interval: 300,
-    check: { type: 'loki', instance: 'g', source: '', query: '{app="shop"} |= "ERROR"', minutes: 5, warning: 1, down: 0 },
+    check: { type: 'loki', instance: 'g', source: '', query: '{app="shop"} |= "ERROR"', minutes: 5, warning: 1, down: 0, format: '| logfmt', fields: ['service_name', 'pod'] },
   });
 });
 
