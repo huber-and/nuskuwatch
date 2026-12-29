@@ -245,7 +245,7 @@ function lokiForm(check: Extract<Check, { type: 'loki' }>, config: Config): Chec
   fields.number('warning', t('Warnung ab Zeilen', 'Warning from lines'), check.warning || undefined, 1, 1_000_000, never);
   fields.number('down', t('Störung ab Zeilen', 'Failure from lines'), check.down || undefined, 1, 1_000_000, never);
   fields.area('format', t('Format im Link', 'Format in the link'), check.format ?? '', t('Nur für die Anzeige in Grafana, z. B. | logfmt | line_format "{{.msg}}". Die Zählung bleibt gleich.', 'Only for the page in Grafana, such as | logfmt | line_format "{{.msg}}". The count stays the same.'));
-  fields.text('fields', t('Labels vor der Zeile', 'Labels before the line'), (check.fields ?? []).join(', '), { hint: t('Mit Komma getrennt, z. B. service_name, pod', 'Separated by commas, such as service_name, pod') });
+  fields.text('fields', t('Spalten in Grafana', 'Columns in Grafana'), (check.fields ?? []).join(', '), { hint: t('Labels zwischen Zeit und Zeile, z. B. service_name, pod. Leer: keine Tabelle.', 'Labels between the time and the line, such as service_name, pod. Empty: no table.') });
   return {
     nodes: [fields.node],
     read: () => ({

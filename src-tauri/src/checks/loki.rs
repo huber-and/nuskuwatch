@@ -32,8 +32,11 @@ const SHOWN: usize = 3;
 const MAX_LINE: usize = 200;
 /// A check comes a little late without having missed anything.
 const LATE: i64 = 60_000;
-/// The name Grafana gives the line itself among the fields.
-const LINE: &str = "___LOG_LINE_BODY___";
+/// The names Grafana gives the time and the line in its table.
+const TIME: &str = "Time";
+const LINE: &str = "Line";
+/// The line, where Grafana 13 lists the columns.
+const BODY: &str = "___LOG_LINE_BODY___";
 /// How far to look back after a long sleep.
 const DAY: i64 = 24 * 60 * 60_000;
 
@@ -257,11 +260,18 @@ fn explore(instance: &Grafana, uid: &str, loki: &Loki, minutes: i64) -> Option<S
         "range": { "from": format!("now-{}m", (minutes + 5).max(60)), "to": "now" },
     });
     if !loki.fields.is_empty() {
-        // Grafana shows nothing but the fields, unless the line is one of them.
-        let shown = loki.fields.iter().map(String::as_str).chain([LINE]);
-        let shown: Vec<_> = shown.collect();
-        pane["panelsState"] =
-            json!({ "logs": { "visualisationType": "logs", "displayedFields": shown } });
+        // Grafana shows nothing but the columns named here, so the time and the line are among them.
+        let with = |line| {
+            let fields = loki.fields.iter().map(String::as_str);
+            let columns: Vec<_> = [TIME].into_iter().chain(fields).chain([line]).collect();
+            columns
+        };
+        // Older versions read `columns`, newer ones `displayedFields`.
+        pane["panelsState"] = json!({ "logs": {
+            "visualisationType": "table",
+            "columns": with(LINE),
+            "displayedFields": with(BODY),
+        }});
     }
     let panes = json!({ "nusku": pane });
     let page = format!("{}/explore", instance.url.trim_end_matches('/'));
@@ -417,8 +427,12 @@ mod tests {
             "{app=\"shop\"} |= \"ERROR\"\n| logfmt | line_format `{{.msg}}`"
         );
         assert_eq!(
-            formatted["nusku"]["panelsState"]["logs"]["displayedFields"],
-            json!(["pod", LINE])
+            formatted["nusku"]["panelsState"]["logs"],
+            json!({
+                "visualisationType": "table",
+                "columns": ["Time", "pod", "Line"],
+                "displayedFields": ["Time", "pod", "___LOG_LINE_BODY___"],
+            })
         );
     }
 

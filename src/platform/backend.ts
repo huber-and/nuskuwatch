@@ -134,7 +134,7 @@ export type Check =
       readonly down: number;
       /** Added to the query in the link to Grafana only. */
       readonly format?: string;
-      /** The labels Grafana shows in front of each line. */
+      /** The labels Grafana shows as columns between the time and the line. Empty: no table. */
       readonly fields?: readonly string[];
     };
 

@@ -180,7 +180,7 @@ pub struct Loki {
     /// Added to the query in the link to Grafana only, such as `| logfmt | line_format "{{.msg}}"`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub format: String,
-    /// The labels Grafana shows in front of each line.
+    /// The labels Grafana shows as columns between the time and the line. Empty: no table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
 }
