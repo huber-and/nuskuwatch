@@ -20,9 +20,10 @@ import { t } from '../core/i18n';
 import { call, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
-import { picture } from '../ui/symbol';
+import { picture, symbolChoice } from '../ui/symbol';
 import { KIND_LABELS, newCheck, summary } from './checks';
 import { editEntry, secretOptions } from './entry-dialog';
+import { changeSystem, flat, moved, outline, systemKey, type Block, type Section } from './outline';
 
 /** What the settings of both apps have in common: the tabs, the entries and the Grafana instances. */
 
@@ -39,6 +40,8 @@ notice.hidden = true;
 export let view: ConfigView;
 let panels: readonly Panel[] = [];
 let panel = 0;
+/** Systems whose checks are shown. */
+const opened = new Set<string>();
 
 /** Shows the panels. Those of the app come after the ones for entries and Grafana. */
 export async function open(kinds: readonly Kind[], own: readonly Panel[]): Promise<void> {
@@ -114,13 +117,11 @@ function render(): void {
   const body = element('div', 'panel');
   body.setAttribute('role', 'tabpanel');
   body.append(notice, ...panels[panel]!.build());
+  const before = content.querySelector<HTMLElement>('.panel');
+  const top = before?.dataset.panel === String(panel) ? before.scrollTop : 0;
+  body.dataset.panel = String(panel);
   content.replaceChildren(tabs, body);
-}
-
-function moved<T>(items: readonly T[], from: number, to: number): T[] {
-  const copy = [...items];
-  copy.splice(to, 0, ...copy.splice(from, 1));
-  return copy;
+  body.scrollTop = top;
 }
 
 /** One line of a list with its buttons. */
@@ -159,38 +160,139 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
     return save({ entries: next }, secret ? { [`check:${changed.id}`]: secret } : {});
   });
 
+  const create = async (kind: Kind, group: string, system = '') => {
+    if (['grafana', 'loki'].includes(kind) && !config.grafana.length) {
+      throw t('Lege zuerst unter „Grafana“ eine Instanz an.', 'First add an instance under "Grafana".');
+    }
+    await edit({ id: crypto.randomUUID(), name: '', group, paused: false, link: '', check: newCheck(kind), ...(system ? { system } : {}), ...(kind === 'loki' ? { interval: 300 } : {}) });
+  };
   const kind = element('select');
   kind.setAttribute('aria-label', t('Art', 'Kind'));
   for (const value of kinds) kind.add(new Option(KIND_LABELS[value], value));
-  const add = button(t('Hinzufügen …', 'Add …'), async () => {
-    if (['grafana', 'loki'].includes(kind.value) && !config.grafana.length) {
-      throw t('Lege zuerst unter „Grafana“ eine Instanz an.', 'First add an instance under "Grafana".');
-    }
-    await edit({ id: crypto.randomUUID(), name: '', group: entries.at(-1)?.group ?? '', paused: false, link: '', check: newCheck(kind.value as Kind), ...(kind.value === 'loki' ? { interval: 300 } : {}) });
-  });
+  const add = button(t('Hinzufügen …', 'Add …'), () => create(kind.value as Kind, entries.at(-1)?.group ?? ''));
   add.className = 'primary';
   const bar = element('div', 'bar');
   bar.append(kind, add);
+  if (!entries.length) return [bar, element('p', 'empty', t('Wähle eine Art und füge den ersten Eintrag hinzu.', 'Choose a kind and add the first entry.'))];
 
-  const list = element('ul', 'items');
+  /** Adds right where the new check belongs. */
+  const adder = (group: string, system = '') => {
+    const choice = element('select', 'adder');
+    choice.add(new Option(t('+ Prüfung …', '+ Check …'), ''));
+    for (const value of kinds) choice.add(new Option(KIND_LABELS[value], value));
+    choice.setAttribute('aria-label', t(`Prüfung zu „${system || group}“ hinzufügen`, `Add a check to "${system || group}"`));
+    choice.addEventListener('change', () => {
+      const chosen = choice.value as Kind;
+      choice.value = '';
+      void run(() => create(chosen, group, system));
+    });
+    return choice;
+  };
   const instanceName = (id: string) => config.grafana.find((it) => it.id === id)?.name ?? '?';
-  entries.forEach((entry, index) => {
-    const up = button('↑', () => save({ entries: moved(entries, index, index - 1) }), t('Nach oben', 'Move up'));
-    up.disabled = index === 0;
-    const down = button('↓', () => save({ entries: moved(entries, index, index + 1) }), t('Nach unten', 'Move down'));
-    down.disabled = index === entries.length - 1;
-    const pause = button(entry.paused ? '▶' : '⏸', () => save({ entries: entries.map((it) => (it === entry ? { ...it, paused: !it.paused } : it)) }), entry.paused ? t('Fortsetzen', 'Resume') : t('Pausieren', 'Pause'));
-    const text = `${KIND_LABELS[entry.check.type]} · ${summary(entry.check, instanceName)}`;
+  const setPaused = (some: readonly Entry[], paused: boolean) => save({ entries: entries.map((it) => (some.includes(it) ? { ...it, paused } : it)) });
+  const pause = (some: readonly Entry[]) => {
+    const paused = some.every((it) => it.paused);
+    return button(paused ? '▶' : '⏸', () => setPaused(some, !paused), paused ? t('Fortsetzen', 'Resume') : t('Pausieren', 'Pause'));
+  };
+  const line = (entry: Entry, arrows: HTMLElement[]) => {
     const item = listItem(
-      [entry.group, entry.system, entry.name].filter(Boolean).join(' › '), text, up, down, pause,
+      entry.name, `${KIND_LABELS[entry.check.type]} · ${summary(entry.check, instanceName)}`, ...arrows, pause([entry]),
       button(t('Bearbeiten …', 'Edit …'), () => edit(entry)),
       removeButton(entry.name, () => save({ entries: entries.filter((it) => it !== entry) })),
     );
-    item.prepend(picture(entry.symbol, entry.check.type));
+    item.prepend(picture(entry.system ? '' : entry.symbol, entry.check.type));
     item.classList.toggle('paused', entry.paused);
-    list.append(item);
+    return item;
+  };
+
+  const sections = outline(entries);
+  const saveSections = (next: readonly Section[]) => save({ entries: flat(next) });
+  return [bar, ...sections.map((section, at) => {
+    const { group, blocks } = section;
+    const saveBlocks = (next: readonly Block[]) => saveSections(sections.map((it) => (it === section ? { ...it, blocks: next } : it)));
+    const node = element('section', 'group');
+    const head = element('div', 'line');
+    head.append(
+      element('h2', '', group || t('Ohne Gruppe', 'Without a group')), ...arrows(sections, at, saveSections),
+      button(t('Umbenennen …', 'Rename …'), () => renameGroup(group)), adder(group),
+    );
+    const list = element('ul', 'items');
+    list.append(...blocks.map((block, index) => {
+      const move = arrows(blocks, index, saveBlocks);
+      if (!block.system) return line(block.entries[0]!, move);
+      const item = systemItem(block, move, pause(block.entries));
+      if (opened.has(block.key)) {
+        const checks = element('ul');
+        const saveChecks = (next: readonly Entry[]) => saveBlocks(blocks.map((it) => (it === block ? { ...it, entries: next } : it)));
+        checks.append(...block.entries.map((entry, place) => line(entry, arrows(block.entries, place, saveChecks))));
+        const last = element('li');
+        last.append(adder(group, block.system));
+        checks.append(last);
+        item.append(checks);
+      }
+      return item;
+    }));
+    node.append(head, list);
+    return node;
+  })];
+}
+
+/** Two buttons that move something within its list. */
+function arrows<T>(items: readonly T[], index: number, store: (next: T[]) => Promise<unknown>): HTMLElement[] {
+  const up = button('↑', () => store(moved(items, index, index - 1)), t('Nach oben', 'Move up'));
+  up.disabled = index === 0;
+  const down = button('↓', () => store(moved(items, index, index + 1)), t('Nach unten', 'Move down'));
+  down.disabled = index === items.length - 1;
+  return [up, down];
+}
+
+/** A click on the name shows the checks. */
+function systemItem(block: Block, move: HTMLElement[], pause: HTMLElement): HTMLElement {
+  const { key, system, entries } = block;
+  const open = opened.has(key);
+  const item = element('li', 'system');
+  const chosen = entries.find((entry) => entry.symbol) ?? entries[0]!;
+  const name = element('button', 'words');
+  name.type = 'button';
+  name.setAttribute('aria-expanded', String(open));
+  name.append(element('strong', '', system), element('span', '', entries.map((entry) => entry.name).join(' · ')));
+  name.addEventListener('click', () => {
+    if (open) opened.delete(key);
+    else opened.add(key);
+    render();
   });
-  return [bar, entries.length ? list : element('p', 'empty', t('Wähle eine Art und füge den ersten Eintrag hinzu.', 'Choose a kind and add the first entry.'))];
+  item.append(picture(chosen.symbol, chosen.check.type), name, ...move, pause, button(t('Bearbeiten …', 'Edit …'), () => editSystem(block)));
+  item.classList.toggle('paused', entries.every((entry) => entry.paused));
+  return item;
+}
+
+function groupNames(): string[] {
+  return [...new Set(view.config.entries.map((entry) => entry.group).filter(Boolean))];
+}
+
+function renameGroup(group: string): Promise<boolean> {
+  const fields = new Fields();
+  fields.text('group', 'Name', group, { required: true, hint: t('Mit dem Namen einer anderen Gruppe werden beide zu einer.', 'With the name of another group, both become one.') });
+  fields.suggest('group', groupNames().filter((it) => it !== group));
+  return formDialog(t('Gruppe', 'Group'), [fields.node], async () => {
+    const name = fields.value('group');
+    await save({ entries: view.config.entries.map((entry) => (entry.group === group ? { ...entry, group: name } : entry)) });
+  });
+}
+
+function editSystem(block: Block): Promise<boolean> {
+  const { entries, system, key } = block;
+  const chosen = entries.find((entry) => entry.symbol) ?? entries[0]!;
+  const fields = new Fields();
+  fields.text('system', 'Name', system, { required: true });
+  fields.text('group', t('Gruppe', 'Group'), chosen.group, { placeholder: t('z. B. Prod', 'e.g. Prod') });
+  fields.suggest('group', groupNames());
+  const symbol = symbolChoice(chosen.symbol, chosen.check.type);
+  return formDialog('System', [fields.node, symbol.node], async () => {
+    const change = { group: fields.value('group'), system: fields.value('system'), symbol: symbol.value() };
+    if (opened.has(key)) opened.add(systemKey(change.group, change.system));
+    await save({ entries: changeSystem(view.config.entries, block, change) });
+  });
 }
 
 function grafanaPanel(): HTMLElement[] {

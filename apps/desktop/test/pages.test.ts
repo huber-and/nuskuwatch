@@ -150,6 +150,43 @@ test('workloads are chosen from the cluster', async () => {
   expect(mock.config.entries[1]!.check).toMatchObject({ names: ['deployment/web', 'deployment/api'] });
 });
 
+test('groups and systems are managed as a whole', async () => {
+  const mock = await open('settings', (it) => {
+    const [portal, shop] = it.config.entries;
+    it.config = { ...it.config, entries: [portal!, { ...shop!, system: 'Shop', name: 'Workloads' }, { ...portal!, id: 'c', group: 'Prod', system: 'Shop', name: 'Seite' }] };
+  });
+  const groups = () => [...document.querySelectorAll('.group h2')].map((it) => it.textContent);
+  const group = (name: string) => [...document.querySelectorAll('.group')].find((it) => it.querySelector('h2')!.textContent === name)!;
+  expect(groups()).toEqual(['Test', 'Prod']);
+  button('Nach unten', group('Test')).click();
+  await vi.waitFor(() => expect(groups()).toEqual(['Prod', 'Test']));
+
+  document.querySelector<HTMLButtonElement>('button.words')!.click();
+  expect(document.querySelectorAll('.system ul strong')).toHaveLength(2);
+  button('Nach unten', document.querySelector('.system ul')!).click();
+  await vi.waitFor(() => expect(mock.config.entries.map((it) => it.id)).toEqual(['c', 'b', 'a']));
+
+  const adder = document.querySelector<HTMLSelectElement>('.system .adder')!;
+  adder.value = 'tcp';
+  adder.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(field('system').value).toBe('Shop'));
+  expect(field('group').value).toBe('Prod');
+  expect(document.querySelector<HTMLElement>('dialog .symbols')!.hidden).toBe(true);
+  button('Abbrechen', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+
+  button('Umbenennen …', group('Prod')).click();
+  field('group').value = 'Live';
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(groups()).toEqual(['Live', 'Test']));
+  button('Bearbeiten …', document.querySelector('.system')!).click();
+  field('system').value = 'Laden';
+  field('group').value = 'Test';
+  button('Sichern', document.querySelector('dialog')!).click();
+  await vi.waitFor(() => expect(groups()).toEqual(['Test']));
+  expect(mock.config.entries.map(({ group: name, system }) => [name, system])).toEqual([['Test', 'Laden'], ['Test', 'Laden'], ['Test', undefined]]);
+});
+
 test('deleting asks first', async () => {
   const mock = await open('settings');
   button('Portal löschen').click();

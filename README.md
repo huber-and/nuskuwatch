@@ -100,6 +100,7 @@ keeps it for a minute, ⏸ for good. Problems of all groups stay on top.
 
 Within a group, checks with the same **system** are shown together, such as the address, the certificate and the log of an
 application. NuskuWatch does the same in its list. An address that is **turned off on purpose** is a problem when it answers.
+The settings follow the same order: groups and systems can be moved and renamed as a whole.
 
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
 - Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.

@@ -46,6 +46,10 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
   general.suggest('system', [...new Set(config.entries.map((other) => other.system ?? '').filter(Boolean))]);
 
   const symbol = symbolChoice(entry.symbol, entry.check.type);
+  // A system has a symbol of its own.
+  const showSymbol = () => (symbol.node.hidden = Boolean(general.value('system')));
+  general.node.addEventListener('input', showSymbol);
+  showSymbol();
   const form = checkForm(entry.check, config, hasSecret);
 
   const more = new Fields();

@@ -70,7 +70,13 @@ export const mock = {
   config: {
     version: 1,
     settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
-    grafana: [], entries: [],
+    grafana: [],
+    entries: [
+      { id: 'a', name: 'Erreichbar', group: 'Prod', system: 'Anmeldung', symbol: 'key', paused: false, link: '', check: { type: 'tcp', host: 'login.example.com', port: 443 } },
+      { id: 'b', name: 'Zertifikat', group: 'Prod', system: 'Anmeldung', paused: false, link: '', check: { type: 'tls', host: 'login.example.com', port: 443, warnDays: 21 } },
+      { id: 'c', name: 'MQTT', group: 'Prod', symbol: 'antenna', paused: false, link: '', check: { type: 'tcp', host: 'mqtt.example.com', port: 8883 } },
+      { id: 'd', name: 'Konsole', group: 'Test', symbol: 'terminal-2', paused: true, link: '', check: { type: 'tcp', host: 'test.example.com', port: 443 } },
+    ],
   } as Config,
   secrets: [] as string[],
   async show(status: Partial<Status>): Promise<void> {
