@@ -19,7 +19,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
+#[cfg(not(target_os = "ios"))]
 use keyring::{Entry, Error};
+#[cfg(target_os = "ios")]
+use keyring_core::{Entry, Error};
 
 const SERVICE: &str = "io.github.huber-and.nuskuwatch";
 
@@ -42,15 +45,28 @@ fn account(holder: &str, server: &str) -> String {
     format!("{holder} {server}")
 }
 
+#[cfg(not(target_os = "ios"))]
+fn entry(account: &str) -> Result<Entry, Error> {
+    Entry::new(SERVICE, account)
+}
+
+/// Readable while the device is unlocked, and never part of what moves to another device.
+#[cfg(target_os = "ios")]
+fn entry(account: &str) -> Result<Entry, Error> {
+    use apple_native_keyring_store::protected::{AccessPolicy, Cred};
+    let policy = AccessPolicy::WhenUnlockedThisDeviceOnly;
+    Cred::build(SERVICE, account, policy, None, false)
+}
+
 /// Moves a secret to the name that holds its server.
 fn bind(holder: &str, account: &str) -> Result<Option<String>, Error> {
-    let old = Entry::new(SERVICE, holder)?;
+    let old = entry(holder)?;
     let secret = match old.get_password() {
         Ok(secret) => secret,
         Err(Error::NoEntry) => return Ok(None),
         Err(error) => return Err(error),
     };
-    Entry::new(SERVICE, account)?.set_password(&secret)?;
+    entry(account)?.set_password(&secret)?;
     if let Err(error) = old.delete_credential() {
         eprintln!("nuskuwatch: {error}");
     }
@@ -87,7 +103,7 @@ impl Secrets {
         let lookup = if self.in_memory {
             Ok(None)
         } else {
-            match Entry::new(SERVICE, &account).and_then(|entry| entry.get_password()) {
+            match entry(&account).and_then(|entry| entry.get_password()) {
                 Ok(secret) => Ok(Some(secret)),
                 Err(Error::NoEntry) if self.unbound.get(holder).is_some_and(|it| it == server) => {
                     bind(holder, &account).map_err(|error| error.to_string())
@@ -105,7 +121,7 @@ impl Secrets {
         let account = account(holder, server);
         let _asking = self.asking.lock().unwrap();
         if !self.in_memory {
-            let entry = Entry::new(SERVICE, &account).map_err(|error| error.to_string())?;
+            let entry = entry(&account).map_err(|error| error.to_string())?;
             let result = match secret {
                 Some(secret) => entry.set_password(secret),
                 None => entry.delete_credential(),

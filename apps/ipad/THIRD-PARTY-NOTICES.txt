@@ -106,7 +106,6 @@ ipnet 2.12.3 (MIT OR Apache-2.0) https://crates.io/crates/ipnet
 itoa 1.0.19 (MIT OR Apache-2.0) https://crates.io/crates/itoa
 json-patch 5.0.0 (MIT/Apache-2.0) https://crates.io/crates/json-patch
 jsonptr 0.8.2 (MIT OR Apache-2.0) https://crates.io/crates/jsonptr
-keyring 4.2.0 (MIT OR Apache-2.0) https://crates.io/crates/keyring
 keyring-core 1.1.1 (MIT OR Apache-2.0) https://crates.io/crates/keyring-core
 lazy_static 1.5.1 (MIT OR Apache-2.0) https://crates.io/crates/lazy_static
 libc 0.2.192 (MIT OR Apache-2.0) https://crates.io/crates/libc
@@ -915,7 +914,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ================================================================================
-apple-native-keyring-store 1.0.3, keyring 4.2.0, keyring-core 1.1.1
+apple-native-keyring-store 1.0.3, keyring-core 1.1.1
 ================================================================================
 
 Apache License

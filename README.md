@@ -100,7 +100,8 @@ Problems are large and on top, everything else is a tile below.
 - If nothing answers at all, the dashboard says that the connection is missing and keeps showing what it knew.
 
 It is not in the App Store and not in the releases. To install it, you need a Mac with Xcode, an Apple developer account,
-CocoaPods, and the iPad on a cable with developer mode on:
+CocoaPods, and the iPad on a cable with developer mode on. Xcode has to be the active developer directory
+(`sudo xcode-select -s /Applications/Xcode.app`):
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim

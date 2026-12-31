@@ -54,7 +54,10 @@ button {
   border: 1px solid var(--border);
   border-radius: 5px;
 }
-button:hover:enabled { background: color-mix(in srgb, var(--text) 9%, transparent); }
+/* After a tap, the hover state would stay. */
+@media (hover: hover) {
+  button:hover:enabled:not(.primary) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+}
 button:disabled { opacity: 0.45; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.sure { border-color: var(--down); color: var(--down); }

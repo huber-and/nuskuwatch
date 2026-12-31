@@ -2556,7 +2556,9 @@ dependencies = [
 name = "nuskuwatch-core"
 version = "0.0.0"
 dependencies = [
+ "apple-native-keyring-store",
  "keyring",
+ "keyring-core",
  "libc",
  "rcgen",
  "reqwest",

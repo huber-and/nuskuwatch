@@ -22,6 +22,13 @@ import { Modal } from './modal';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
+/** Addresses and queries have to stay as they were typed. A tablet would correct them. */
+function literal(control: HTMLInputElement | HTMLTextAreaElement): void {
+  control.spellcheck = false;
+  control.autocapitalize = 'off';
+  control.setAttribute('autocorrect', 'off');
+}
+
 /** Labelled fields, read by their names. */
 export class Fields {
   readonly node = element('div', 'fields');
@@ -43,7 +50,7 @@ export class Fields {
     input.value = value;
     input.placeholder = options.placeholder ?? '';
     input.required = options.required ?? false;
-    input.spellcheck = false;
+    literal(input);
     input.autocomplete = 'off';
     return this.add(name, label, input, options.hint);
   }
@@ -77,7 +84,7 @@ export class Fields {
     const area = element('textarea');
     area.rows = 2;
     area.value = value;
-    area.spellcheck = false;
+    literal(area);
     return this.add(name, label, area, hint);
   }
 
