@@ -44,7 +44,11 @@ const POINTS: i64 = 200;
 const MIN_STEP: i64 = 15;
 const MINUTE: i64 = 60;
 const DAY: i64 = 24 * 60 * MINUTE;
-const USUAL_SPAN: i64 = 6 * 60 * MINUTE;
+const LONGEST: i64 = 30 * DAY;
+/// For a dashboard that says nothing about it.
+const USUAL_REFRESH: i64 = MINUTE;
+/// Grafana does not go below it either, unless it is told to.
+const MIN_REFRESH: i64 = 5;
 const ALL: &str = ".*";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -54,6 +58,8 @@ pub struct Dashboard {
     /// Seconds since 1970.
     pub from: i64,
     pub to: i64,
+    /// Seconds until the dashboard wants to be asked again.
+    pub refresh: i64,
     pub panels: Vec<Panel>,
     /// Titles of what cannot be shown here.
     pub skipped: Vec<String>,
@@ -107,7 +113,7 @@ pub struct Series {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Address {
     uid: String,
-    /// Such as `var-cluster` and `from`.
+    /// Such as `var-cluster`.
     params: Vec<(String, String)>,
 }
 
@@ -156,17 +162,18 @@ fn is_plain(uid: &str) -> bool {
     !uid.is_empty() && uid.chars().all(plain)
 }
 
-/// `now` in seconds.
+/// The last `span` seconds until `now`.
 pub async fn load(
     address: &Address,
     instance: &Grafana,
     token: Option<&str>,
+    span: i64,
     now: i64,
 ) -> Result<Dashboard, String> {
     let path = format!("/api/dashboards/uid/{}", address.uid);
     let answer = get(instance, token, &path, &[]).await?;
     let answer: Value = serde_json::from_slice(&answer).map_err(|_| nonsense())?;
-    let (mut dashboard, queries) = read(&answer["dashboard"], address, now)?;
+    let (mut dashboard, queries) = read(&answer["dashboard"], address, span, now)?;
 
     let gate = Arc::new(Semaphore::new(AT_ONCE));
     let mut running = JoinSet::new();
@@ -290,24 +297,25 @@ fn name_of(labels: &BTreeMap<&str, &str>, legend: &str) -> String {
 }
 
 /// The panels, still without data, and what to ask for them.
-fn read(dashboard: &Value, address: &Address, now: i64) -> Result<(Dashboard, Vec<Query>), String> {
+fn read(
+    dashboard: &Value,
+    address: &Address,
+    span: i64,
+    now: i64,
+) -> Result<(Dashboard, Vec<Query>), String> {
     let panels = dashboard["panels"].as_array().ok_or_else(|| {
         t(
             "Dieses Dashboard hat einen unbekannten Aufbau",
             "This dashboard is built in an unknown way",
         )
     })?;
+    let span = span.clamp(5 * MINUTE, LONGEST);
     let param = |name: &str| {
         let mut found = address.params.iter().filter(|(key, _)| key == name);
         found.next().map(|(_, value)| value.as_str())
     };
-    let time = |name: &str| {
-        let own = dashboard["time"][name].as_str();
-        param(name).or(own).and_then(|it| moment(it, now))
-    };
-    let to = time("to").unwrap_or(now).min(now);
-    let from = time("from").unwrap_or(to - USUAL_SPAN);
-    let from = from.clamp(to - 30 * DAY, to - 5 * MINUTE);
+    let refresh = param("refresh").or(dashboard["refresh"].as_str());
+    let refresh = refresh.and_then(seconds).unwrap_or(USUAL_REFRESH);
     let variables = variables(&dashboard["templating"]["list"], &address.params);
 
     // The panels of a row that is folded are inside of it.
@@ -327,8 +335,9 @@ fn read(dashboard: &Value, address: &Address, now: i64) -> Result<(Dashboard, Ve
 
     let mut found = Dashboard {
         title: text(&dashboard["title"]),
-        from,
-        to,
+        from: now - span,
+        to: now,
+        refresh: refresh.max(MIN_REFRESH),
         panels: Vec::new(),
         skipped: Vec::new(),
     };
@@ -343,7 +352,7 @@ fn read(dashboard: &Value, address: &Address, now: i64) -> Result<(Dashboard, Ve
             _ => None,
         };
         let index = found.panels.len();
-        let asked = queries_of(panel, index, &variables, to - from);
+        let asked = queries_of(panel, index, &variables, span);
         let (Some(kind), false, true) = (kind, asked.is_empty(), index < MAX_PANELS) else {
             found.skipped.push(title);
             continue;
@@ -545,16 +554,6 @@ fn seconds(text: &str) -> Option<i64> {
     number.checked_mul(length)
 }
 
-/// `now-6h` or milliseconds since 1970. Rounding such as `now/d` is left out.
-fn moment(text: &str, now: i64) -> Option<i64> {
-    let text = text.split('/').next()?.trim();
-    match text.strip_prefix("now") {
-        Some("") => Some(now),
-        Some(back) => now.checked_sub(seconds(back.strip_prefix('-')?)?),
-        None => Some(text.parse::<i64>().ok()? / 1000),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,7 +561,7 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
 
-    const DASHBOARD: &str = r#"{"dashboard":{"title":"Queue","time":{"from":"now-6h","to":"now"},
+    const DASHBOARD: &str = r#"{"dashboard":{"title":"Queue","refresh":"30s",
       "templating":{"list":[
         {"name":"cluster","type":"query","multi":true,"includeAll":true,"allValue":".*","current":{"value":["$__all"]}},
         {"name":"app","type":"constant","query":"shop"}]},
@@ -619,8 +618,11 @@ mod tests {
         let instance = instance(&url);
         let link = format!("{url}/d/queue");
         let (_, asked) = address(&link, std::slice::from_ref(&instance)).unwrap();
-        let found = load(&asked, &instance, Some("abc"), NOW).await.unwrap();
+        let found = load(&asked, &instance, Some("abc"), 21_600, NOW)
+            .await
+            .unwrap();
         assert_eq!((found.title.as_str(), found.from), ("Queue", NOW - 21_600));
+        assert_eq!(found.refresh, 30);
         // From top to bottom.
         let titles: Vec<_> = found.panels.iter().map(|it| it.title.as_str()).collect();
         assert_eq!(titles, ["Used", "Rate of shop"]);
@@ -656,14 +658,16 @@ mod tests {
             uid: "queue".into(),
             params: Vec::new(),
         };
-        let found = load(&asked, &instance(&url), Some("a"), NOW).await.unwrap();
+        let found = load(&asked, &instance(&url), Some("a"), 3600, NOW)
+            .await
+            .unwrap();
         assert!(found.panels[0]
             .error
             .as_deref()
             .unwrap()
             .contains("parse error"));
         // Grafana could one day answer in a new way.
-        assert!(read(&Value::Null, &asked, NOW).is_err());
+        assert!(read(&Value::Null, &asked, 3600, NOW).is_err());
     }
 
     #[test]
@@ -682,10 +686,20 @@ mod tests {
 
     #[test]
     fn reads_times_and_names() {
-        assert_eq!(moment("now-6h", 100_000), Some(78_400));
-        assert_eq!(moment("now-1d/d", 100_000), Some(13_600));
-        assert_eq!(moment("1800000000000", 1), Some(NOW));
-        assert_eq!(moment("yesterday", 1), None);
+        let refresh = |stored: &str, params: &[(String, String)]| {
+            let asked = Address {
+                uid: "x".into(),
+                params: params.to_vec(),
+            };
+            let dashboard = serde_json::json!({ "panels": [], "refresh": stored });
+            read(&dashboard, &asked, 1, NOW).unwrap().0.refresh
+        };
+        assert_eq!(refresh("5m", &[]), 300);
+        assert_eq!(refresh("1s", &[]), MIN_REFRESH);
+        // Off or "auto".
+        assert_eq!(refresh("", &[]), USUAL_REFRESH);
+        assert_eq!(refresh("5m", &[("refresh".into(), "10s".into())]), 10);
+        assert_eq!(seconds("6h"), Some(21_600));
         assert_eq!(seconds("1ü"), None);
         let labels = BTreeMap::from([("__name__", "up"), ("job", "x"), ("pod", "p")]);
         assert_eq!(name_of(&labels, "{{ job }} on {{pod}}{{no}}!"), "x on p!");

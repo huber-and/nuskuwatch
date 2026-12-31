@@ -85,6 +85,8 @@ button, select, input:not([type='checkbox']), textarea { min-height: 40px; paddi
 .closer .bar { display: flex; align-items: center; gap: 14px; padding: 2px 0 10px; }
 .closer .words { flex: 1; min-width: 0; }
 .closer .words p { white-space: normal; color: var(--muted); font-size: 14px; }
+.closer .bar button { min-width: 44px; }
+.closer output { min-width: 62px; font-size: 17px; font-variant-numeric: tabular-nums; text-align: center; }
 .closer h2 { font-size: 20px; }
 .panels { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 9px; }
 .panels figure { min-width: 0; margin: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: 9px; }

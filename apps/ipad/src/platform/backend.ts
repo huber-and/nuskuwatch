@@ -51,6 +51,8 @@ export interface Charts {
   readonly title: string;
   readonly from: number;
   readonly to: number;
+  /** Seconds until the dashboard wants to be asked again. */
+  readonly refresh: number;
   readonly panels: readonly Panel[];
   /** Titles of what cannot be shown here. */
   readonly skipped: readonly string[];
@@ -59,8 +61,8 @@ export interface Charts {
 export interface Backend extends SharedBackend {
   /** The content of a `config.json`. */
   import_config: [{ text: string }, void];
-  /** The charts behind an entry. */
-  dashboard: [{ id: string }, Charts];
+  /** The charts behind an entry for the last `span` seconds. */
+  dashboard: [{ id: string; span: number }, Charts];
   /** Keeps the screen on. */
   keep_awake: [{ on: boolean }, void];
 }

@@ -165,7 +165,7 @@ test('a tap on a system shows its charts, and the way back', async () => {
   const system = () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.closest('article')!;
   system().click();
   await vi.waitFor(() => expect(document.querySelectorAll('figure')).toHaveLength(10));
-  expect(mock.calls).toContainEqual(['dashboard', { id: 'Prod/MQTT/Port' }]);
+  expect(mock.calls).toContainEqual(['dashboard', { id: 'Prod/MQTT/Port', span: 3600 }]);
   expect(text('.closer h2')).toBe('Prod › MQTT');
   expect(text('.closer .bar p')).toContain('nicht darstellbar: Ohne Abholer');
   // The problems elsewhere stay in sight, and a new status does not close it.
@@ -176,6 +176,13 @@ test('a tap on a system shows its charts, and the way back', async () => {
   expect(text('figure .error')).toContain('parse error');
   document.querySelector<HTMLElement>('[aria-label="Alles jetzt prüfen"]')!.click();
   await vi.waitFor(() => expect(mock.calls.filter(([name]) => name === 'dashboard')).toHaveLength(2));
+  expect(text('.closer output')).toBe('1 h');
+  button('+').click();
+  expect(text('.closer output')).toBe('3 h');
+  await vi.waitFor(() => expect(mock.calls).toContainEqual(['dashboard', { id: 'Prod/MQTT/Port', span: 10_800 }]));
+  for (let index = 0; index < 3; index++) button('−').click();
+  expect(text('.closer output')).toBe('15 min');
+  expect(button('−').disabled).toBe(true);
   button('‹ Übersicht').click();
   expect(document.querySelector('.closer')).toBeNull();
   expect(system()).toBeTruthy();
@@ -186,4 +193,25 @@ test('charts that cannot be had say why', async () => {
   document.querySelector<HTMLElement>('.tiles .charts')!.click();
   await vi.waitFor(() => expect(text('.closer .error')).toBe('Grafana: HTTP 403'));
   expect(mock.status.entries.length).toBeGreaterThan(0);
+});
+
+test('the charts are asked for again as often as the dashboard says', async () => {
+  const mock = await open('dashboard');
+  const asked = () => mock.calls.filter(([name]) => name === 'dashboard').length;
+  vi.useFakeTimers();
+  try {
+    document.querySelector<HTMLElement>('.tiles .charts')!.click();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(asked()).toBe(2);
+    // Nobody touches it, so the overview comes back and nothing is asked for any more.
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(document.querySelector('.closer')).toBeNull();
+    const last = asked();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(asked()).toBe(last);
+  } finally {
+    vi.useRealTimers();
+  }
 });

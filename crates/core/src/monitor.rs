@@ -267,14 +267,14 @@ impl Monitor {
         self.wake.notify_one();
     }
 
-    /// The charts behind an entry.
-    pub async fn dashboard(&self, id: &str) -> Result<Dashboard, String> {
+    /// The charts behind an entry for the last `span` seconds.
+    pub async fn dashboard(&self, id: &str, span: i64) -> Result<Dashboard, String> {
         let context = Context::new(self.config());
         let entry = context.config.entries.iter().find(|it| it.id == id);
         let link = entry.map_or("", |it| it.dashboard.as_str());
         let (instance, address) = dashboard::address(link, &context.config.grafana)?;
         let (instance, token) = self.grafana(&instance.id, &context).await?;
-        dashboard::load(&address, instance, token.as_deref(), now() / 1000).await
+        dashboard::load(&address, instance, token.as_deref(), span, now() / 1000).await
     }
 
     pub fn mute(&self, until: Option<i64>) {

@@ -103,7 +103,7 @@ application. NuskuWatch does the same in its list. An address that is **turned o
 What a log check finds stays for an hour, or until you confirm it with **Seen**; the settings change that. The settings follow the same order: groups and systems can be moved and renamed as a whole.
 
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
-- A system can name a Grafana dashboard. A tap on it shows the charts of that dashboard: lines and single values from Prometheus. The token needs no more than the role *Viewer*.
+- A system can name a Grafana dashboard. A tap on it shows the charts of that dashboard: lines and single values from Prometheus, for the last hour or the time you choose with − and +, as often as the dashboard refreshes. The token needs no more than the role *Viewer*.
 - Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
 - *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no
   secrets, so the tokens have to be entered on the iPad once. They are kept in its keychain.

@@ -127,8 +127,12 @@ async fn try_entry(
 
 /// The charts behind an entry.
 #[tauri::command]
-async fn dashboard(monitor: tauri::State<'_, Monitoring>, id: String) -> Result<Dashboard, String> {
-    monitor.dashboard(&id).await
+async fn dashboard(
+    monitor: tauri::State<'_, Monitoring>,
+    id: String,
+    span: i64,
+) -> Result<Dashboard, String> {
+    monitor.dashboard(&id, span).await
 }
 
 /// Keeps the screen on, so that the dashboard can be read from afar.

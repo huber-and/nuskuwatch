@@ -74,7 +74,7 @@ function chart(title: string, kind: Panel['kind'], width: number, unit: string, 
 const names = ['orders', 'billing', 'telemetry-ingest', 'notifications', 'audit', 'search-index', 'reports', 'a-consumer-with-a-really-long-name-that-does-not-fit'];
 
 export const charts: Charts = {
-  title: 'Nachrichten', from: Math.floor(Date.now() / 1000) - 21_600, to: Math.floor(Date.now() / 1000), skipped: ['Ohne Abholer'],
+  title: 'Nachrichten', from: Math.floor(Date.now() / 1000) - 21_600, to: Math.floor(Date.now() / 1000), refresh: 30, skipped: ['Ohne Abholer'],
   panels: [
     chart('Speicher belegt', 'stat', 4, 'percentunit', [wave('', 0.7, 0)], { steps: [{ value: null, color: 'green' }, { value: 0.5, color: 'orange' }, { value: 0.95, color: 'red' }] }),
     chart('Streams', 'stat', 4, 'short', [{ name: '', points: [[0, 14]] }]),
@@ -132,9 +132,12 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   },
   try_entry: () => mock.status.entries[0]!.outcome!,
   keep_awake: () => undefined,
-  dashboard: () => {
+  dashboard: ({ span }) => {
     if (typeof mock.charts === 'string') throw mock.charts;
-    return mock.charts;
+    // Not more than there is.
+    const { to, panels } = mock.charts;
+    const cut = panels.map((it) => (it.kind === 'stat' ? it : { ...it, series: it.series.map((line) => ({ ...line, points: line.points.filter(([time]) => time >= to - span) })) }));
+    return { ...mock.charts, from: to - span, panels: cut };
   },
 };
 

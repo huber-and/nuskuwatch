@@ -22,10 +22,18 @@ import { element } from '@nuskuwatch/ui/ui/dom';
 import { call, type Charts } from '../platform/backend';
 import { panel, type Colours } from './charts';
 
-/** How often the charts are asked for again. */
-const REFRESH = 60_000;
+/** How often the charts are asked for again until the dashboard has said it, in seconds. */
+const REFRESH = 60;
+/** What there is to choose from, in minutes. */
+const SPANS = [15, 30, 60, 180, 360, 720, 1440, 2880, 10_080] as const;
+const USUAL = SPANS.indexOf(60);
 /** The overview comes back by itself when nobody touches the screen. */
 const IDLE = 3 * 60_000;
+
+function spanName(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  return minutes <= 1440 ? `${minutes / 60} h` : t(`${minutes / 1440} Tage`, `${minutes / 1440} days`);
+}
 
 export interface Closer {
   readonly node: HTMLElement;
@@ -44,14 +52,34 @@ export function closer(system: System, id: string, back: () => void): Closer {
   const note = element('p', '', t('Wird geladen …', 'Loading …'));
   const words = element('div', 'words');
   words.append(element('h2', '', [system.group, system.name].filter(Boolean).join(' › ')), note);
-  bar.append(leave, words);
+  const less = element('button', '', '−');
+  const more = element('button', '', '+');
+  const span = element('output');
+  const choose = (index: number) => {
+    chosen = index;
+    span.textContent = spanName(SPANS[chosen]!);
+    less.disabled = chosen === 0;
+    more.disabled = chosen === SPANS.length - 1;
+  };
+  for (const [control, label, step] of [[less, t('Kürzerer Zeitraum', 'Shorter time'), -1], [more, t('Längerer Zeitraum', 'Longer time'), 1]] as const) {
+    control.type = 'button';
+    control.setAttribute('aria-label', label);
+    control.addEventListener('click', () => {
+      choose(chosen + step);
+      void load();
+    });
+  }
+  bar.append(leave, words, less, span, more);
   const panels = element('div', 'panels');
   node.append(bar, panels);
 
   const colours = new Map<string, Colours>();
   let open = true;
   let next: ReturnType<typeof setTimeout> | undefined;
-  let loading = false;
+  let refresh = REFRESH;
+  let chosen = USUAL;
+  /** Only the last question counts. */
+  let run = 0;
   const draw = (charts: Charts) => {
     panels.replaceChildren(...charts.panels.map((it, index) => {
       const key = `${index} ${it.title}`;
@@ -64,20 +92,22 @@ export function closer(system: System, id: string, back: () => void): Closer {
     note.textContent = [charts.title, `${timeOfDay(charts.from * 1000)}–${timeOfDay(charts.to * 1000)}`, missing].filter(Boolean).join(' · ');
   };
   const load = async () => {
-    if (loading) return;
-    loading = true;
     clearTimeout(next);
+    const mine = ++run;
     try {
-      const charts = await call('dashboard', { id });
-      if (open) draw(charts);
+      const charts = await call('dashboard', { id, span: SPANS[chosen]! * 60 });
+      if (!open || mine !== run) return;
+      refresh = charts.refresh;
+      draw(charts);
     } catch (error) {
+      if (!open || mine !== run) return;
       // What was there stays, with its time.
       note.className = 'error';
       note.textContent = String(error);
     }
-    loading = false;
-    if (open) next = setTimeout(() => void load(), REFRESH);
+    next = setTimeout(() => void load(), refresh * 1000);
   };
+  choose(USUAL);
   void load();
 
   let idle = setTimeout(back, IDLE);
