@@ -36,6 +36,13 @@ test('every state can be told without colours and has one name', () => {
   }
 });
 
+test('what is off on purpose does not look as if it runs', () => {
+  const off = symbol({ symbol: '', kind: 'http', off: true }, 'ok');
+  expect(off.classList.contains('off')).toBe(true);
+  expect(off.getAttribute('aria-label')).toBe('Abgeschaltet');
+  expect(symbol({ symbol: '', kind: 'http', off: true }, 'down').classList.contains('off')).toBe(false);
+});
+
 test('the choice starts with what is there', () => {
   expect(symbolChoice('key', 'http').value()).toBe('key');
   expect(symbolChoice(undefined, 'http').value()).toBe('');

@@ -26,8 +26,8 @@ const minutes = (count: number) => Date.now() - count * 60_000;
 const outcome = (state: Outcome['state'], message: string, latencyMs: number | null = null, details: Detail[] = []): Outcome => ({ state, message, latencyMs, at: null, details });
 const detail = (name: string, state: Detail['state'], message: string, more: Partial<Detail> = {}): Detail => ({ name, state, message, link: null, workload: null, ...more });
 const entry = (id: string, group: string, kind: EntryStatus['kind'], result: Outcome | null, more: Partial<EntryStatus> = {}): EntryStatus => ({
-  id, name: id, group, symbol: '', kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
-  unconfirmed: false, outcome: result, link: null, hasLog: false, ...more,
+  id, name: id, group, system: '', symbol: '', kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
+  unconfirmed: false, outcome: result, link: null, hasLog: false, off: false, ...more,
 });
 
 export const mock = {
@@ -43,7 +43,7 @@ export const mock = {
     problem: null,
     entries: [
       entry('Portal', 'Test', 'http', outcome('ok', 'HTTP 200', 48), { link: 'https://test.example.com' }),
-      entry('Zertifikat', 'Test', 'tls', outcome('warning', 'Zertifikat noch 12 Tage gültig', 31)),
+      entry('Zertifikat', 'Test', 'tls', outcome('warning', 'Noch 12 Tage gültig', 31)),
       entry('Portal Prod', 'Prod', 'http', outcome('ok', 'HTTP 200', 62), { link: 'https://example.com' }),
       entry('Shop', 'Prod', 'workloads', outcome('down', '1 von 3 Workloads bereit', null, [
         detail('api', 'ok', '2 von 2 bereit', { workload: 'deployment/api' }),
@@ -51,7 +51,11 @@ export const mock = {
         detail('db', 'warning', '2 von 3 bereit', { workload: 'statefulset/db' }),
       ])),
       entry('Alarme', 'Prod', 'grafana', outcome('ok', '14 Regeln ruhig'), { link: 'https://grafana.example.com/alerting/list' }),
-      entry('Fehler im Log', 'Prod', 'loki', outcome('ok', '0 Zeilen in 5 min', 90)),
+      entry('tpm-web', 'Prod', 'http', outcome('ok', 'HTTP 200', 71), { name: 'Erreichbar', system: 'TPM', symbol: 'building-factory', link: 'https://tpm.example.com' }),
+      entry('tpm-log', 'Prod', 'loki', outcome('ok', '0 Zeilen in 5 min', 90), { name: 'Log', system: 'TPM' }),
+      entry('login-web', 'Prod', 'http', outcome('ok', 'HTTP 200', 38), { name: 'Erreichbar', system: 'Keycloak', symbol: 'key' }),
+      entry('login-tls', 'Prod', 'tls', outcome('warning', 'Noch 12 Tage gültig', 31), { name: 'Zertifikat', system: 'Keycloak' }),
+      entry('login-log', 'Prod', 'loki', outcome('ok', '0 Zeilen in 5 min', 84), { name: 'Log', system: 'Keycloak' }),
       entry('Alte Datenbank', 'Prod', 'tcp', null, { state: 'paused' }),
     ],
   } as Status,

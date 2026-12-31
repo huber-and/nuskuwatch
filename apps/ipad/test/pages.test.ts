@@ -41,12 +41,13 @@ beforeEach(() => void online(true));
 
 test('problems become cards, the worst first, and everything else tiles', async () => {
   const mock = await open('dashboard');
-  expect(text('h1')).toBe('2 von 31 auffällig');
-  expect(names('.cards .line')).toEqual(['Alarme', 'Zertifikat']);
-  expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst']);
+  expect(text('h1')).toBe('2 von 25 auffällig');
+  expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung']);
+  expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst', 'Erreichbar', 'Log']);
+  expect(text('.cards .warning .message')).toMatch(/^Zertifikat · Noch 12 Tage gültig/);
   // Those of the first group, without the two above.
-  expect(document.querySelectorAll('.tiles article')).toHaveLength(19);
-  expect(text('.tiles article')).toBe('Portal38 ms');
+  expect(document.querySelectorAll('.tiles article')).toHaveLength(7);
+  expect(text('.tiles article')).toBe('KonsoleErreichbar59 msLog0 Zeilen in 5 min');
   expect(mock.calls).toContainEqual(['keep_awake', { on: true }]);
   await mock.show({ overall: 'ok', entries: mock.status.entries.filter((it) => it.state === 'ok') });
   expect(text('h1')).toBe('Alles in Ordnung');
@@ -73,7 +74,7 @@ test('the groups take turns, in the order of the settings', async () => {
     // The problems stay, whatever group is shown.
     vi.advanceTimersByTime(20_000);
     expect(current()).toBe('Test');
-    expect(names('.cards .line')).toEqual(['Alarme', 'Zertifikat']);
+    expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung']);
     button('⏸').click();
     vi.advanceTimersByTime(600_000);
     expect(current()).toBe('Test');
@@ -106,7 +107,7 @@ test('a lost connection is one message and leaves what was known', async () => {
 
 test('when no server at all answers, it is the connection', async () => {
   const mock = await open('dashboard');
-  await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: it.state === 'paused' ? it.state : 'down' })) });
+  await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: it.state === 'paused' || it.off ? it.state : 'down' })) });
   expect(text('h1')).toBe('Keine Verbindung');
   // One or two alone can really be down.
   await mock.show({ entries: mock.status.entries.slice(0, 2) });

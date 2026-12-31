@@ -51,14 +51,26 @@ beforeEach(() => {
 test('the popover lists problems first and opens links and logs', async () => {
   const mock = await open('popover');
   const names = [...document.querySelectorAll('.line .name')].map((it) => it.textContent);
-  expect(names).toEqual(['Shop', 'Portal Prod', 'Alarme', 'Fehler im Log', 'Alte Datenbank', 'Zertifikat', 'Portal']);
-  expect(text()).toContain('2 von 7 auffällig');
+  expect(names).toEqual(['Shop', 'Keycloak', 'Erreichbar', 'Zertifikat', 'Log', 'Portal Prod', 'Alarme', 'TPM', 'Alte Datenbank', 'Zertifikat', 'Portal']);
+  expect(text()).toContain('3 von 11 auffällig');
   button('Portal').click();
   expect(called(mock, 'open_link')).toEqual([{ id: 'Portal', detail: null }]);
   // The list is sorted, the index is not.
   const db = [...document.querySelectorAll('li')].find((it) => it.textContent!.includes('db'))!;
   button('Log', db).click();
   expect(called(mock, 'open_log')).toEqual([{ id: 'Shop', detail: 2 }]);
+});
+
+test('a system opens on a click and is checked as a whole', async () => {
+  const mock = await open('popover');
+  const tpm = () => document.querySelector<HTMLElement>('[data-id="system:Prod/TPM"]')!;
+  expect(tpm().querySelector('.message')!.textContent).toBe('Erreichbar · Log');
+  button('TPM').click();
+  await vi.waitFor(() => expect(tpm().querySelectorAll('.checks article')).toHaveLength(2));
+  tpm().querySelector<HTMLButtonElement>('[aria-label="Jetzt prüfen"]')!.click();
+  await vi.waitFor(() => expect(called(mock, 'check_now')).toEqual([{ id: 'tpm-web' }, { id: 'tpm-log' }]));
+  button('TPM').click();
+  await vi.waitFor(() => expect(tpm().querySelector('.checks')).toBeNull());
 });
 
 test('the popover follows the status and says why there is no log', async () => {
@@ -76,7 +88,7 @@ test('the popover follows the status and says why there is no log', async () => 
 
 test('the pages speak English', async () => {
   await open('popover', (it) => (it.language = 'en'));
-  expect(text()).toContain('2 of 7 need attention');
+  expect(text()).toContain('3 of 11 need attention');
 });
 
 test('a log check starts with a limit, and an empty limit means never', async () => {

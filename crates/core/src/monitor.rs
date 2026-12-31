@@ -124,6 +124,7 @@ pub struct EntryStatus {
     id: String,
     name: String,
     group: String,
+    system: String,
     symbol: String,
     kind: &'static str,
     state: State,
@@ -135,6 +136,8 @@ pub struct EntryStatus {
     outcome: Option<Outcome>,
     link: Option<String>,
     has_log: bool,
+    /// Turned off on purpose, so that "ok" does not mean that it runs.
+    off: bool,
 }
 
 /// What a check needs beside the entry itself.
@@ -542,7 +545,7 @@ impl Monitor {
         let mut interval = u64::MAX;
         for (entry, outcome) in job.entries.into_iter().zip(outcomes) {
             interval = interval.min(entry.interval.unwrap_or(general));
-            let name = entry.name;
+            let name = entry.title();
             let outcome = match outcome.read_to {
                 Some(to) => inner
                     .logs
@@ -622,6 +625,7 @@ impl Inner {
             id: entry.id.clone(),
             name: entry.name.clone(),
             group: entry.group.clone(),
+            system: entry.system.clone(),
             symbol: entry.symbol.clone(),
             kind: match entry.check {
                 Check::Http(_) => "http",
@@ -640,6 +644,7 @@ impl Inner {
             outcome,
             link: self.link_of(entry),
             has_log: entry.log.is_some() || only_workload,
+            off: matches!(&entry.check, Check::Http(http) if http.off),
         }
     }
 

@@ -48,7 +48,7 @@ import terminal2 from '@tabler/icons/outline/terminal-2.svg?raw';
 import users from '@tabler/icons/outline/users.svg?raw';
 import world from '@tabler/icons/outline/world.svg?raw';
 import { t } from '../core/i18n';
-import { STATE_LABELS } from '../core/states';
+import { STATE_LABELS, type System } from '../core/states';
 import type { EntryStatus, Kind, State } from '../platform/backend';
 import { element } from './dom';
 import { lamp } from './lamp';
@@ -102,16 +102,23 @@ export function picture(symbol: string | undefined, kind: Kind): HTMLElement {
 }
 
 /** What an entry is about, in the colour of its state. Anything but "ok" also has the shape of the lamp, to be told without colours. */
-export function symbol({ symbol: name, kind }: Pick<EntryStatus, 'symbol' | 'kind'>, state: State): HTMLElement {
+export function symbol({ symbol: name, kind, off }: Pick<EntryStatus, 'symbol' | 'kind'> & { off?: boolean }, state: State): HTMLElement {
   const node = picture(name, kind);
   node.classList.add('symbol', state);
+  node.classList.toggle('off', Boolean(off) && state === 'ok');
   if (state === 'ok') {
     node.setAttribute('role', 'img');
-    node.setAttribute('aria-label', STATE_LABELS.ok);
+    node.setAttribute('aria-label', off ? t('Abgeschaltet', 'Turned off') : STATE_LABELS.ok);
   } else {
     node.append(lamp(state));
   }
   return node;
+}
+
+/** That of the first check with a chosen one. */
+export function systemSymbol({ entries, state }: System): HTMLElement {
+  const { symbol: name, kind } = entries.find((entry) => entry.symbol) ?? entries[0]!;
+  return symbol({ symbol: name, kind, off: entries.every((entry) => entry.off) }, state);
 }
 
 /** The symbols to choose from. The first one leaves it to the kind. */

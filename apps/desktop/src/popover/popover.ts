@@ -17,11 +17,11 @@
  */
 
 import { t } from '@nuskuwatch/ui/core/i18n';
-import { describe, grouped, isProblem, timeOfDay, title as titleOf } from '@nuskuwatch/ui/core/states';
+import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title as titleOf, type System } from '@nuskuwatch/ui/core/states';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
-import { symbol } from '@nuskuwatch/ui/ui/symbol';
+import { symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Updates } from '../platform/backend';
 import { installHint, installLabel, updateText } from '../ui/updates';
 
@@ -39,7 +39,7 @@ const offer = element('div', 'offer');
 offer.hidden = true;
 content.append(head, offer, notice, list);
 
-/** Entries whose details the user has opened or closed. The others show them while something is wrong. */
+/** Systems and entries whose details the user has opened or closed. The others show them while something is wrong. */
 const toggled = new Map<string, boolean>();
 let status: Status;
 let logProblem: string | null = null;
@@ -87,7 +87,7 @@ function render(): void {
     rows.replaceChildren(...grouped(entries).map((group) => {
       const section = element('section');
       if (group.name) section.append(element('h2', '', group.name));
-      section.append(...group.entries.map(row));
+      section.append(...group.systems.map((system) => (system.several ? systemRow(system) : row(system.entries[0]!))));
       return section;
     }));
   }
@@ -98,7 +98,40 @@ function render(): void {
 /** Without the parameters. In Grafana they hold a whole query. */
 const address = (link: string) => link.split('?')[0]!;
 
-function row(entry: EntryStatus): HTMLElement {
+/** Several checks under the name of what they are about. */
+function systemRow(system: System): HTMLElement {
+  const { key, name, state, entries } = system;
+  const node = element('article', `system ${state}`);
+  node.dataset.id = key;
+  const open = toggled.get(key) ?? isProblem(state);
+  const line = element('div', 'line');
+  const title = button(name, open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), () => {
+    toggled.set(key, !open);
+    render();
+  });
+  title.classList.add('name');
+  title.setAttribute('aria-expanded', String(open));
+  line.append(systemSymbol(system), title);
+  const active = entries.filter((entry) => entry.state !== 'paused');
+  if (active.length) {
+    const again = button('↻', t('Jetzt prüfen', 'Check now'), () => Promise.all(active.map(({ id }) => call('check_now', { id }))));
+    again.classList.toggle('busy', active.some((entry) => entry.checking));
+    again.setAttribute('aria-label', again.title);
+    line.append(again);
+  }
+  node.append(line);
+  if (open) {
+    const checks = element('div', 'checks');
+    checks.append(...entries.map((entry) => row(entry, true)));
+    node.append(checks);
+  } else {
+    node.append(element('div', 'message', entries.map((entry) => (entry.state === 'ok' ? entry.name : `${entry.name}: ${STATE_LABELS[entry.state]}`)).join(' · ')));
+  }
+  return node;
+}
+
+/** `inside` a system the symbol only tells the kind of check. */
+function row(entry: EntryStatus, inside = false): HTMLElement {
   const { id, outcome } = entry;
   const node = element('article', entry.state);
   node.dataset.id = id;
@@ -106,7 +139,7 @@ function row(entry: EntryStatus): HTMLElement {
   // A button only where a click does something.
   const name = entry.link ? button(entry.name, t(`${address(entry.link)} öffnen`, `Open ${address(entry.link)}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
   name.classList.add('name');
-  line.append(symbol(entry, entry.state), name);
+  line.append(symbol(inside ? { ...entry, symbol: '' } : entry, entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
   if (entry.hasLog) line.append(logButton(id, null));
   const again = button('↻', t('Jetzt prüfen', 'Check now'), () => call('check_now', { id }));

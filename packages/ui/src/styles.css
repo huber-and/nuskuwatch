@@ -71,6 +71,7 @@ button.sure { border-color: var(--down); color: var(--down); }
 .picture > svg:first-child { width: 100%; height: 100%; }
 .symbol { color: var(--muted); }
 .symbol.ok { color: var(--ok); }
+.symbol.off { color: var(--muted); }
 .symbol.warning { color: var(--warning); }
 .symbol.down { color: var(--down); }
 /* The state as a shape, cut out of the symbol. */

@@ -97,6 +97,9 @@ pub struct Entry {
     pub name: String,
     #[serde(default)]
     pub group: String,
+    /// What several checks of a group are about, such as an application. They are shown together.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub system: String,
     /// The name of a symbol. The page knows them and shows that of the check without one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub symbol: String,
@@ -210,6 +213,9 @@ pub struct Http {
     pub slow_ms: u64,
     pub auth: Auth,
     pub user: String,
+    /// Turned off on purpose. Then an answer is what is wrong.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -330,6 +336,20 @@ impl Check {
 }
 
 impl Entry {
+    /// For a message. A check of a system is called like many others, such as "Log".
+    pub fn title(&self) -> String {
+        if self.system.is_empty() {
+            return self.name.clone();
+        }
+        let path = [&self.group, &self.system, &self.name];
+        let path: Vec<&str> = path
+            .into_iter()
+            .map(String::as_str)
+            .filter(|it| !it.is_empty())
+            .collect();
+        path.join(" › ")
+    }
+
     pub fn validate(&self, instances: &[Grafana]) -> Result<(), String> {
         if self.interval.is_some_and(|it| it < MIN_INTERVAL) {
             return Err(t(
@@ -516,6 +536,17 @@ pub mod tests {
     }
 
     #[test]
+    fn a_message_names_the_system_of_a_check() {
+        let mut log = entry("Log", json!({ "type": "ping", "host": "a" }));
+        log.group = "Prod".into();
+        assert_eq!(log.title(), "Log");
+        log.system = "TPM".into();
+        assert_eq!(log.title(), "Prod › TPM › Log");
+        log.group.clear();
+        assert_eq!(log.title(), "TPM › Log");
+    }
+
+    #[test]
     fn survives_the_file_and_never_replaces_a_broken_one() {
         let folder = std::env::temp_dir().join(format!("nuskuwatch-config-{}", std::process::id()));
         let path = folder.join("config.json");
@@ -523,6 +554,7 @@ pub mod tests {
         let stored = config(vec![
             Entry {
                 symbol: "key".into(),
+                system: "Keycloak".into(),
                 ..entry("a", json!({ "type": "http", "url": "https://a/health" }))
             },
             entry("b", json!({ "type": "tls", "host": "b", "port": 443 })),

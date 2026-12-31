@@ -62,7 +62,7 @@ pub async fn check(http: &Http, secret: Option<&str>) -> Outcome {
             t("Die Zugangsdaten fehlen", "The credentials are missing"),
         );
     }
-    let follow = !expected.iter().any(|(from, to)| *from < 400 && *to >= 300);
+    let follow = !http.off && !expected.iter().any(|(from, to)| *from < 400 && *to >= 300);
     let method = if http.head { Method::HEAD } else { Method::GET };
     let request = match client(follow, TIMEOUT) {
         Ok(client) => client.request(method, &http.url),
@@ -83,10 +83,29 @@ pub async fn check(http: &Http, secret: Option<&str>) -> Outcome {
     let (status, body) = match answer.await {
         Ok(answer) => answer,
         Err(error) => {
-            return offline().unwrap_or_else(|| Outcome::new(State::Down, reason(&error)));
+            return offline().unwrap_or_else(|| {
+                let reason = reason(&error);
+                if http.off {
+                    turned_off(&reason)
+                } else {
+                    Outcome::new(State::Down, reason)
+                }
+            });
         }
     };
     let latency = start.elapsed();
+    if http.off {
+        // What stands in front of the application still answers, but only with an error.
+        return if status >= 500 {
+            turned_off(&format!("HTTP {status}"))
+        } else {
+            let message = t(
+                format!("Sollte abgeschaltet sein, antwortet aber: HTTP {status}"),
+                format!("Should be off, but answers: HTTP {status}"),
+            );
+            Outcome::new(State::Down, message).latency(latency)
+        };
+    }
 
     let slow = http.slow_ms > 0 && latency.as_millis() > u128::from(http.slow_ms);
     let outcome = if !expected
@@ -102,6 +121,11 @@ pub async fn check(http: &Http, secret: Option<&str>) -> Outcome {
         Outcome::new(State::Ok, format!("HTTP {status}"))
     };
     outcome.latency(latency)
+}
+
+fn turned_off(reason: &str) -> Outcome {
+    let word = t("Abgeschaltet", "Turned off");
+    Outcome::new(State::Ok, format!("{word} ({reason})"))
 }
 
 async fn read(response: &mut Response) -> reqwest::Result<Vec<u8>> {
@@ -247,6 +271,23 @@ pub mod tests {
             state("200 OK", "<p>", json("status", "UP")).await,
             State::Down
         );
+    }
+
+    #[tokio::test]
+    async fn what_is_off_on_purpose_must_not_answer() {
+        let off = |http: &mut Http| http.off = true;
+        assert_eq!(state("503 X", "", off).await, State::Ok);
+        assert_eq!(state("200 OK", "", off).await, State::Down);
+        assert_eq!(
+            state("302 X\r\nLocation: /login", "", off).await,
+            State::Down
+        );
+        let http = Http {
+            url: "http://127.0.0.1:1".into(),
+            off: true,
+            ..Http::default()
+        };
+        assert_eq!(check(&http, None).await.state, State::Ok);
     }
 
     #[tokio::test]

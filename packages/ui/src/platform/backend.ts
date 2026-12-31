@@ -47,6 +47,8 @@ export interface EntryStatus {
   readonly id: string;
   readonly name: string;
   readonly group: string;
+  /** What several checks of a group are about, such as an application. Empty for a check of its own. */
+  readonly system: string;
   /** Empty for that of the kind. */
   readonly symbol: string;
   readonly kind: Kind;
@@ -59,6 +61,8 @@ export interface EntryStatus {
   readonly outcome: Outcome | null;
   readonly link: string | null;
   readonly hasLog: boolean;
+  /** Turned off on purpose, so that "ok" does not mean that it runs. */
+  readonly off: boolean;
 }
 
 export interface Status {
@@ -102,6 +106,8 @@ export type Check =
       readonly jsonPath: string;
       readonly jsonValue: string;
       readonly slowMs: number;
+      /** Turned off on purpose. Then an answer is what is wrong. */
+      readonly off?: boolean;
       readonly auth: 'none' | 'bearer' | 'basic';
       readonly user: string;
     }
@@ -134,6 +140,7 @@ export interface Entry {
   readonly id: string;
   readonly name: string;
   readonly group: string;
+  readonly system?: string;
   /** Without it, that of the kind. */
   readonly symbol?: string;
   readonly paused: boolean;

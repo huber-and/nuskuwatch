@@ -38,22 +38,45 @@ export function isProblem(state: State): boolean {
   return state === 'down' || state === 'warning' || state === 'unknown';
 }
 
-export interface Group {
+/** The checks of one system, or a single one without a system. */
+export interface System {
+  /** Stays the same while the entries change. */
+  readonly key: string;
   readonly name: string;
+  readonly group: string;
   readonly state: State;
+  /** Whether it is a system and not just a check. */
+  readonly several: boolean;
+  /** In the order of the settings. */
   readonly entries: readonly EntryStatus[];
 }
 
-/** Problems come first, both the groups and their entries. Otherwise the order of the settings stays. */
+export interface Group {
+  readonly name: string;
+  readonly state: State;
+  readonly systems: readonly System[];
+}
+
+/** Like `Map.groupBy`, which older systems do not have. */
+function by(entries: readonly EntryStatus[], key: (entry: EntryStatus) => string): Map<string, EntryStatus[]> {
+  const found = new Map<string, EntryStatus[]>();
+  for (const entry of entries) found.set(key(entry), [...(found.get(key(entry)) ?? []), entry]);
+  return found;
+}
+
+/** Problems come first, both the groups and their systems. Otherwise the order of the settings stays. */
 export function grouped(entries: readonly EntryStatus[]): Group[] {
-  const names = [...new Set(entries.map((entry) => entry.group))];
-  const rank = (state: State) => (isProblem(state) ? ORDER.indexOf(state) : ORDER.length);
-  return names
-    .map((name) => {
-      const members = entries.filter((entry) => entry.group === name).sort((a, b) => rank(a.state) - rank(b.state));
-      return { name, state: worst(members.map((entry) => entry.state)), entries: members };
+  const rank = ({ state }: { state: State }) => (isProblem(state) ? ORDER.indexOf(state) : ORDER.length);
+  const byRank = (a: { state: State }, b: { state: State }) => rank(a) - rank(b);
+  return [...by(entries, (entry) => entry.group)]
+    .map(([name, members]) => {
+      const systems = [...by(members, (entry) => (entry.system ? `system:${name}/${entry.system}` : entry.id))].map(([key, checks]): System => {
+        const several = Boolean(checks[0]!.system);
+        return { key, name: several ? checks[0]!.system : checks[0]!.name, group: name, state: worst(checks.map((it) => it.state)), several, entries: checks };
+      });
+      return { name, state: worst(members.map((entry) => entry.state)), systems: systems.sort(byRank) };
     })
-    .sort((a, b) => rank(a.state) - rank(b.state));
+    .sort(byRank);
 }
 
 /** Such as "5 min", rounded down. */

@@ -17,11 +17,11 @@
  */
 
 import { t } from '@nuskuwatch/ui/core/i18n';
-import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title, worst } from '@nuskuwatch/ui/core/states';
+import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title, worst, type System } from '@nuskuwatch/ui/core/states';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
-import { symbol } from '@nuskuwatch/ui/ui/symbol';
+import { symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on } from '../platform/backend';
 
 const content = document.getElementById('content')!;
@@ -46,7 +46,7 @@ let turn: ReturnType<typeof setTimeout> | undefined;
 /** Whether it is rather the iPad that is cut off than every single server. */
 function cutOff({ entries }: Status): boolean {
   if (!navigator.onLine) return true;
-  const active = entries.filter((entry) => entry.state !== 'paused');
+  const active = entries.filter((entry) => entry.state !== 'paused' && !entry.off);
   return active.length >= ENOUGH && active.every((entry) => entry.checked !== null && (entry.state === 'down' || entry.state === 'unknown'));
 }
 
@@ -95,21 +95,17 @@ function body({ entries, problem }: Status, lost: boolean): HTMLElement[] {
   }
   // What cannot be asked stays a tile: a missing token would otherwise fill the screen.
   // Without a connection the problems would be about the iPad and not about the servers.
-  const cards = lost ? [] : grouped(entries).flatMap((group) => group.entries).filter((entry) => entry.state === 'down' || entry.state === 'warning').slice(0, CARDS);
+  const groups = grouped(entries);
+  const cards = lost ? [] : groups.flatMap((group) => group.systems).filter(({ state }) => state === 'down' || state === 'warning').slice(0, CARDS);
   const problems = element('section', 'cards');
   problems.append(...cards.map(card));
   const names = groupNames(entries);
   if (current === undefined || !names.includes(current)) current = names[0]!;
-  const rest = entries.filter((entry) => entry.group === current && !cards.includes(entry));
-  const groups = grouped(rest).map((group) => {
-    const section = element('section');
-    const tiles = element('div', 'tiles');
-    tiles.append(...group.entries.map(tile));
-    section.append(tiles);
-    return section;
-  });
-  if (!groups.length) groups.push(element('p', 'empty', t('Alle Einträge dieser Gruppe stehen oben.', 'All entries of this group are above.')));
-  return [...(cards.length ? [problems] : []), ...(names.length > 1 ? [tabs(entries, names, lost)] : []), ...groups];
+  const rest = groups.find((group) => group.name === current)!.systems.filter((system) => !cards.includes(system));
+  const tiles = element('section', 'tiles');
+  tiles.append(...rest.map(tile));
+  const shown = rest.length ? tiles : element('p', 'empty', t('Alle Einträge dieser Gruppe stehen oben.', 'All entries of this group are above.'));
+  return [...(cards.length ? [problems] : []), ...(names.length > 1 ? [tabs(entries, names, lost)] : []), shown];
 }
 
 /** In the order of the settings: a tab that moves is hard to find. */
@@ -151,15 +147,26 @@ function schedule(seconds: number): void {
   }, seconds * 1000);
 }
 
-/** Something that is wrong, readable from afar. */
-function card(entry: EntryStatus): HTMLElement {
-  const node = element('article', entry.state);
+/** Something that is wrong, readable from afar. What is fine in the same system follows in short. */
+function card(system: System): HTMLElement {
+  const node = element('article', system.state);
   const head = element('div', 'line');
-  head.append(symbol(entry, entry.state), element('strong', 'name', entry.name));
-  if (entry.group) head.append(element('span', 'group', entry.group));
-  node.append(head, element('p', 'message', describe(entry)));
-  const wrong = (entry.outcome?.details ?? []).filter((detail) => isProblem(detail.state));
-  if (wrong.length) node.append(detailList(wrong));
+  head.append(systemSymbol(system), element('strong', 'name', system.name));
+  if (system.group) head.append(element('span', 'group', system.group));
+  node.append(head);
+  const wrong = system.entries.filter((entry) => entry.state === 'down' || entry.state === 'warning');
+  for (const entry of wrong) {
+    const message = element('p', 'message');
+    const words = element('span');
+    message.append(words);
+    if (system.several) words.append(symbol({ ...entry, symbol: '' }, entry.state), element('b', '', entry.name), ' · ');
+    words.append(describe(entry));
+    node.append(message);
+    const details = (entry.outcome?.details ?? []).filter((detail) => isProblem(detail.state));
+    if (details.length) node.append(detailList(details));
+  }
+  const rest = system.entries.filter((entry) => !wrong.includes(entry));
+  if (rest.length) node.append(checkList(rest));
   return node;
 }
 
@@ -175,11 +182,25 @@ function detailList(details: readonly Detail[]): HTMLElement {
   return list;
 }
 
-function tile(entry: EntryStatus): HTMLElement {
-  const node = element('article', entry.state);
-  node.append(symbol(entry, entry.state), element('span', 'name', entry.name));
-  node.append(element('span', 'said', brief(entry)));
+function tile(system: System): HTMLElement {
+  const node = element('article', system.state);
+  const head = element('div', 'line');
+  head.append(systemSymbol(system), element('strong', 'name', system.name));
+  node.append(head);
+  if (system.several) node.append(checkList(system.entries));
+  else head.append(element('span', 'said', brief(system.entries[0]!)));
   return node;
+}
+
+/** One line for each check of a system, with the symbol of its kind. */
+function checkList(entries: readonly EntryStatus[]): HTMLElement {
+  const list = element('ul', 'checks');
+  list.append(...entries.map((entry) => {
+    const item = element('li');
+    item.append(symbol({ ...entry, symbol: '' }, entry.state), element('span', 'name', entry.name), element('span', 'said', brief(entry)));
+    return item;
+  }));
+  return list;
 }
 
 /** The one thing worth knowing about an entry that needs no attention. */

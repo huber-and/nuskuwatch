@@ -39,6 +39,12 @@
 .popover .line button:not(.name), .popover li button:not(.name) { padding: 0 6px; font-size: 11px; }
 .popover li .latency { flex: 0 1 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message { padding-left: 25px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.popover .system > .line > .name::after { content: ' ▸'; color: var(--muted); font-size: 11px; }
+.popover .system > .line > .name[aria-expanded='true']::after { content: ' ▾'; }
+.popover .checks { padding: 2px 0 0 25px; }
+.popover .checks article { padding: 3px 0; }
+.popover .checks article:hover { background: none; }
+.popover .checks .name { font-weight: 400; }
 .popover .toggle { margin-left: -4px; padding: 0 4px; border: 0; }
 .popover ul { margin: 2px 0 2px 25px; list-style: none; }
 .popover li { padding: 2px 0; }

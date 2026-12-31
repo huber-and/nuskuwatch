@@ -144,8 +144,8 @@ fn judge(seen: &Seen, now: i64, warn_days: u32) -> Outcome {
                 State::Ok
             },
             t(
-                format!("Zertifikat noch {days} Tage gültig"),
-                format!("Certificate valid for {days} more days"),
+                format!("Noch {days} Tage gültig"),
+                format!("Valid for {days} more days"),
             ),
         ),
         (None, None) => Outcome::new(

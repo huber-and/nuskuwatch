@@ -17,33 +17,46 @@
  */
 
 // Stands in for the Tauri backend when a page runs in a plain browser (`npm run dev`) or in a test.
-import type { Config, Detail, EntryStatus, Outcome, State, Status } from '@nuskuwatch/ui/platform/backend';
+import type { Config, Detail, EntryStatus, Kind, Outcome, State, Status } from '@nuskuwatch/ui/platform/backend';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Backend, BackendCommand } from '../src/platform/backend';
 
 /** What the names in this example are about. */
 const symbols: Readonly<Record<string, string>> = {
-  Portal: 'layout-dashboard', Anmeldung: 'key', Kundenverwaltung: 'users', Konsole: 'terminal-2', Werkstatt: 'car', Lager: 'packages', Etiketten: 'printer', Hilfe: 'lifebuoy', Berichte: 'chart-line',
-  Zertifikat: 'certificate', MQTT: 'antenna', Alarme: 'bell', 'Alte Datenbank': 'database', Router: 'router', 'Gateway-Log': 'route', 'NATS-Log': 'arrows-exchange', 'Mail-Log': 'mail',
+  Anmeldung: 'key', Kundenverwaltung: 'users', Konsole: 'terminal-2', Werkstatt: 'car', Hilfe: 'lifebuoy', Berichte: 'chart-line',
+  MQTT: 'antenna', Alarme: 'bell', 'Alte Datenbank': 'database', Router: 'router', Gateway: 'route',
 };
 
 export function entry(name: string, group: string, state: State, message: string, latencyMs: number | null = null, details: Detail[] = []): EntryStatus {
   const outcome: Outcome = { state, message, latencyMs, at: null, details };
-  return { id: `${group}/${name}`, name, group, symbol: symbols[name] ?? '', kind: name.includes('Log') ? 'loki' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false };
+  return { id: `${group}/${name}`, name, group, system: '', symbol: symbols[name] ?? '', kind: name === 'Alarme' ? 'grafana' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false, off: false };
 }
 
 const alert = (name: string, state: State): Detail => ({ name, state, message: 'ausgelöst', link: null, workload: null });
-const web = ['Portal', 'Anmeldung', 'Kundenverwaltung', 'Konsole', 'Werkstatt', 'Lager', 'Etiketten', 'Hilfe', 'Berichte', 'Suche'];
+
+/** A system with its checks. */
+function system(name: string, group: string, checks: ReadonlyArray<readonly [name: string, kind: Kind, state: State, message: string, latencyMs?: number]>): EntryStatus[] {
+  return checks.map(([check, kind, state, message, latencyMs = null]) => ({ ...entry(check, group, state, message, latencyMs), id: `${group}/${name}/${check}`, system: name, symbol: symbols[name] ?? '', kind }));
+}
+
+const web = (latencyMs: number) => ['Erreichbar', 'http', 'ok', 'HTTP 200', latencyMs] as const;
+const log = ['Log', 'loki', 'ok', '0 Zeilen in 5 min'] as const;
 const entries = [
-  ...web.map((name, index) => entry(name, 'Prod', 'ok', 'HTTP 200', 38 + index * 7)),
-  entry('Zertifikat', 'Prod', 'warning', 'Zertifikat noch 12 Tage gültig', 31),
-  entry('MQTT', 'Prod', 'ok', 'Port offen', 24),
+  ...system('Anmeldung', 'Prod', [web(45), ['Zertifikat', 'tls', 'warning', 'Noch 12 Tage gültig', 31], log]),
+  ...system('Konsole', 'Prod', [web(59), log]),
+  ...system('Werkstatt', 'Prod', [web(66), log, ['Gateway-Log', 'loki', 'ok', '0 Zeilen in 5 min']]),
+  ...system('Berichte', 'Prod', [web(94), ['Zertifikat', 'tls', 'ok', 'Noch 62 Tage gültig', 30]]),
+  ...system('MQTT', 'Prod', [['Port', 'tcp', 'ok', 'Port offen', 24], log]),
+  ...system('Gateway', 'Prod', [log]),
   entry('Alarme', 'Prod', 'down', '2 von 48 Regeln ausgelöst', null, [alert('Speicher fast voll', 'down'), alert('Warteschlange wächst', 'warning')]),
-  ...['Fehler im Log', 'Gateway-Log', 'NATS-Log', 'APISIX-Log', 'Datenbank-Log', 'Mail-Log', 'Lager-Log', 'Import-Log'].map((name) => entry(name, 'Prod', 'ok', '0 Zeilen in 5 min')),
-  ...['Portal', 'Anmeldung', 'MQTT', 'Fehler im Log', 'NATS-Log'].map((name) => entry(name, 'Test', 'ok', 'HTTP 200', 52)),
+  entry('Kundenverwaltung', 'Prod', 'ok', 'HTTP 200', 52),
+  entry('Hilfe', 'Prod', 'ok', 'HTTP 200', 87),
+  ...system('Konsole', 'Test', [web(52), log]),
+  ...system('MQTT', 'Test', [['Port', 'tcp', 'ok', 'Port offen', 21], log]),
   entry('Alte Datenbank', 'Test', 'paused', ''),
-  ...['Anmeldung', 'Konsole', 'MQTT'].map((name) => entry(name, 'Dev', 'ok', 'HTTP 200', 44)),
+  ...system('Anmeldung', 'Dev', [web(44), log]),
+  { ...entry('Portal', 'Dev', 'ok', 'Abgeschaltet (HTTP 503)'), symbol: 'layout-dashboard', off: true },
   entry('Router', '', 'ok', 'Port offen', 2),
 ];
 

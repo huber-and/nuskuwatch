@@ -39,6 +39,11 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
   general.text('name', t('Name', 'Name'), entry.name, { required: true });
   general.text('group', t('Gruppe', 'Group'), entry.group, { placeholder: t('z. B. Prod', 'e.g. Prod') });
   general.suggest('group', [...new Set(config.entries.map((other) => other.group).filter(Boolean))]);
+  general.text('system', 'System', entry.system ?? '', {
+    placeholder: t('z. B. Keycloak', 'e.g. Keycloak'),
+    hint: t('Prüfungen mit demselben System werden zusammen angezeigt.', 'Checks with the same system are shown together.'),
+  });
+  general.suggest('system', [...new Set(config.entries.map((other) => other.system ?? '').filter(Boolean))]);
 
   const symbol = symbolChoice(entry.symbol, entry.check.type);
   const form = checkForm(entry.check, config, hasSecret);
@@ -58,6 +63,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
     const interval = more.numberOf('interval');
     const log = parseLog(more.value('log'));
     const chosen = symbol.value();
+    const system = general.value('system');
     return {
       id: entry.id,
       name: general.value('name'),
@@ -67,6 +73,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
       check: form.read(),
       ...(interval === undefined ? {} : { interval }),
       ...(log ? { log } : {}),
+      ...(system ? { system } : {}),
       ...(chosen ? { symbol: chosen } : {}),
     };
   };
@@ -102,6 +109,7 @@ function checkForm(check: Check, config: Config, hasSecret: boolean): CheckForm 
 function httpForm(check: Extract<Check, { type: 'http' }>, hasSecret: boolean): CheckForm {
   const fields = new Fields();
   fields.text('url', t('Adresse', 'Address'), check.url, { required: true, type: 'url' });
+  fields.tick('off', t('Absichtlich abgeschaltet', 'Turned off on purpose'), check.off ?? false, t('Dann ist es eine Störung, wenn der Server antwortet.', 'Then it is a problem if the server answers.'));
   fields.choice('head', t('Methode', 'Method'), check.head ? 'head' : 'get', { get: 'GET', head: 'HEAD' });
   fields.text('status', t('Erwarteter Status', 'Expected status'), check.status, { placeholder: '200-299' });
   fields.text('contains', t('Enthält den Text', 'Contains the text'), check.contains);
@@ -115,8 +123,10 @@ function httpForm(check: Extract<Check, { type: 'http' }>, hasSecret: boolean): 
     const auth = fields.value('auth');
     fields.show('user', auth === 'basic');
     fields.show('secret', auth !== 'none');
-    const body = fields.value('head') === 'get';
+    const off = fields.ticked('off');
+    const body = fields.value('head') === 'get' && !off;
     for (const name of ['contains', 'jsonPath', 'jsonValue']) fields.show(name, body);
+    for (const name of ['status', 'slowMs']) fields.show(name, !off);
   };
   fields.node.addEventListener('change', update);
   update();
@@ -133,6 +143,7 @@ function httpForm(check: Extract<Check, { type: 'http' }>, hasSecret: boolean): 
       slowMs: fields.numberOf('slowMs') ?? 0,
       auth: fields.value('auth') as 'none' | 'bearer' | 'basic',
       user: fields.value('user'),
+      ...(fields.ticked('off') ? { off: true } : {}),
     }),
     secret: () => (fields.value('auth') === 'none' ? '' : fields.secret('secret')),
   };

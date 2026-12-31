@@ -182,7 +182,7 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
     const pause = button(entry.paused ? '▶' : '⏸', () => save({ entries: entries.map((it) => (it === entry ? { ...it, paused: !it.paused } : it)) }), entry.paused ? t('Fortsetzen', 'Resume') : t('Pausieren', 'Pause'));
     const text = `${KIND_LABELS[entry.check.type]} · ${summary(entry.check, instanceName)}`;
     const item = listItem(
-      entry.group ? `${entry.group} › ${entry.name}` : entry.name, text, up, down, pause,
+      [entry.group, entry.system, entry.name].filter(Boolean).join(' › '), text, up, down, pause,
       button(t('Bearbeiten …', 'Edit …'), () => edit(entry)),
       removeButton(entry.name, () => save({ entries: entries.filter((it) => it !== entry) })),
     );

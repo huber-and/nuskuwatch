@@ -20,16 +20,28 @@ import { expect, test } from 'vitest';
 import { duration, grouped, worst } from '../src/core/states';
 import type { EntryStatus, State } from '../src/platform/backend';
 
-const entry = (name: string, group: string, state: State) => ({ name, group, state }) as EntryStatus;
+const entry = (name: string, group: string, state: State, system = '') => ({ id: `${group}/${name}`, name, group, system, state }) as EntryStatus;
 
 test('puts problems first and keeps the order of the rest', () => {
   const groups = grouped([
     entry('a', 'Test', 'ok'), entry('b', 'Test', 'warning'), entry('c', 'Prod', 'paused'),
     entry('d', 'Prod', 'ok'), entry('e', 'Prod', 'down'), entry('f', 'Dev', 'ok'),
   ]);
-  expect(groups.map(({ name, state, entries }) => [name, state, entries.map((it) => it.name).join('')])).toEqual([
+  expect(groups.map(({ name, state, systems }) => [name, state, systems.map((it) => it.name).join('')])).toEqual([
     ['Prod', 'down', 'ecd'], ['Test', 'warning', 'ba'], ['Dev', 'ok', 'f'],
   ]);
+});
+
+test('puts the checks of a system together, one per group', () => {
+  const [prod, test] = grouped([
+    entry('web', 'Prod', 'ok', 'TPM'), entry('alone', 'Prod', 'ok'), entry('log', 'Prod', 'ok', 'Login'), entry('tls', 'Prod', 'warning', 'Login'),
+    entry('log', 'Prod', 'ok', 'TPM'), entry('web', 'Test', 'ok', 'TPM'),
+  ]);
+  expect(prod!.systems.map(({ name, state, several, entries }) => [name, state, several, entries.map((it) => it.name)])).toEqual([
+    ['Login', 'warning', true, ['log', 'tls']], ['TPM', 'ok', true, ['web', 'log']], ['alone', 'ok', false, ['alone']],
+  ]);
+  expect(test!.systems).toHaveLength(1);
+  expect(test!.systems[0]!.key).not.toBe(prod!.systems[1]!.key);
 });
 
 test('finds the worst state', () => {
