@@ -21,9 +21,15 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const TARGETS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'];
+const APPS = [
+  {
+    title: 'NuskuWatch', crate: 'nuskuwatch', file: 'THIRD-PARTY-NOTICES.txt',
+    targets: ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'],
+  },
+  { title: 'NuskuBoard', crate: 'nuskuboard', file: 'apps/ipad/THIRD-PARTY-NOTICES.txt', targets: ['aarch64-apple-ios'] },
+];
 const cargo = (...args) =>
-  execFileSync('cargo', [...args, '--manifest-path', 'src-tauri/Cargo.toml', '--locked'], {
+  execFileSync('cargo', [...args, '--locked'], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
   });
@@ -41,60 +47,63 @@ function licenceFiles(directory, licence) {
   return chosen.map((name) => readFileSync(join(directory, name), 'utf8').replace(/\r\n/g, '\n').trim());
 }
 
-const packages = [];
-const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-for (const [path, { version, license = 'unknown', dev }] of Object.entries(lock.packages)) {
-  if (!path || dev) continue;
-  const name = path.replace(/^.*node_modules\//, '');
-  packages.push({ name, version, licence: license, url: `https://www.npmjs.com/package/${name}`, texts: licenceFiles(path, license) });
+for (const { title, crate, file, targets } of APPS) {
+  const packages = [];
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  for (const [path, { version, license = 'unknown', dev, link }] of Object.entries(lock.packages)) {
+    // The packages of this repository have no licence of their own.
+    if (!path.startsWith('node_modules/') || link || dev) continue;
+    const name = path.replace(/^.*node_modules\//, '');
+    packages.push({ name, version, licence: license, url: `https://www.npmjs.com/package/${name}`, texts: licenceFiles(path, license) });
+  }
+
+  const used = new Set(
+    targets.flatMap((target) =>
+      cargo('tree', '--package', crate, '-e', 'normal', '--target', target, '--prefix', 'none', '-f', '{p}')
+        .split('\n')
+        .map((line) => line.split(' ').slice(0, 2).join(' ')),
+    ),
+  );
+  for (const { name, version, license, authors, manifest_path, source } of JSON.parse(cargo('metadata', '--format-version', '1')).packages) {
+    if (!source || !used.has(`${name} v${version}`)) continue;
+    const licence = license ?? 'unknown';
+    packages.push({ name, version, licence, authors, url: `https://crates.io/crates/${name}`, texts: licenceFiles(dirname(manifest_path), licence) });
+  }
+
+  const order = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  packages.sort(order);
+
+  // Some crates name their licence but leave its text out. Licences without a copyright line are taken from another package.
+  const MIT = packages
+    .flatMap(({ texts }) => texts)
+    .map((text) => text.match(/Permission is hereby granted, free of charge[\s\S]*?DEALINGS\s+IN\s+THE\s+SOFTWARE\./)?.[0])
+    .find(Boolean);
+  const APACHE = readFileSync('LICENSE', 'utf8').replace(/ {3}Copyright \d+ .*/, '   Copyright [yyyy] [name of copyright owner]').trim();
+  const sameLicence = (licence) => packages.find((other) => other.licence === licence && other.texts.length === 1)?.texts;
+  for (const item of packages.filter(({ texts }) => texts.length === 0)) {
+    if (/Apache-2\.0/.test(item.licence)) item.texts = [APACHE];
+    else if (item.licence === 'MIT') item.texts = [`Copyright (c) ${item.authors?.join(', ') || `the ${item.name} authors`}\n\n${MIT}`];
+    else item.texts = sameLicence(item.licence) ?? [];
+  }
+
+  const byText = new Map();
+  for (const { name, version, texts } of packages) {
+    for (const text of new Set(texts)) byText.set(text, [...(byText.get(text) ?? []), `${name} ${version}`]);
+  }
+
+  const line = '='.repeat(80);
+  writeFileSync(
+    file,
+    [
+      `${title} contains the following third-party software. The source code of each package is`,
+      'available at the address next to it. The licence texts follow below.',
+      '',
+      ...packages.map(({ name, version, licence, url }) => `${name} ${version} (${licence}) ${url}`),
+      ...[...byText].flatMap(([text, names]) => ['', line, names.join(', '), line, '', text]),
+      '',
+    ].join('\n'),
+  );
+  const missing = packages.filter(({ texts }) => texts.length === 0);
+  console.log(`${title}: ${packages.length} packages, ${byText.size} texts`);
+  if (missing.length) console.log(`Without a licence file: ${missing.map(({ name, licence }) => `${name} (${licence})`).join(', ')}`);
 }
-
-const used = new Set(
-  TARGETS.flatMap((target) =>
-    cargo('tree', '-e', 'normal', '--target', target, '--prefix', 'none', '-f', '{p}')
-      .split('\n')
-      .map((line) => line.split(' ').slice(0, 2).join(' ')),
-  ),
-);
-for (const { name, version, license, authors, manifest_path, source } of JSON.parse(cargo('metadata', '--format-version', '1')).packages) {
-  if (!source || !used.has(`${name} v${version}`)) continue;
-  const licence = license ?? 'unknown';
-  packages.push({ name, version, licence, authors, url: `https://crates.io/crates/${name}`, texts: licenceFiles(dirname(manifest_path), licence) });
-}
-
-const order = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-packages.sort(order);
-
-// Some crates name their licence but leave its text out. Licences without a copyright line are taken from another package.
-const MIT = packages
-  .flatMap(({ texts }) => texts)
-  .map((text) => text.match(/Permission is hereby granted, free of charge[\s\S]*?DEALINGS\s+IN\s+THE\s+SOFTWARE\./)?.[0])
-  .find(Boolean);
-const APACHE = readFileSync('LICENSE', 'utf8').replace(/ {3}Copyright \d+ .*/, '   Copyright [yyyy] [name of copyright owner]').trim();
-const sameLicence = (licence) => packages.find((other) => other.licence === licence && other.texts.length === 1)?.texts;
-for (const item of packages.filter(({ texts }) => texts.length === 0)) {
-  if (/Apache-2\.0/.test(item.licence)) item.texts = [APACHE];
-  else if (item.licence === 'MIT') item.texts = [`Copyright (c) ${item.authors?.join(', ') || `the ${item.name} authors`}\n\n${MIT}`];
-  else item.texts = sameLicence(item.licence) ?? [];
-}
-
-const byText = new Map();
-for (const { name, version, texts } of packages) {
-  for (const text of new Set(texts)) byText.set(text, [...(byText.get(text) ?? []), `${name} ${version}`]);
-}
-
-const line = '='.repeat(80);
-writeFileSync(
-  'THIRD-PARTY-NOTICES.txt',
-  [
-    'NuskuWatch contains the following third-party software. The source code of each package is',
-    'available at the address next to it. The licence texts follow below.',
-    '',
-    ...packages.map(({ name, version, licence, url }) => `${name} ${version} (${licence}) ${url}`),
-    ...[...byText].flatMap(([text, names]) => ['', line, names.join(', '), line, '', text]),
-    '',
-  ].join('\n'),
-);
-const missing = packages.filter(({ texts }) => texts.length === 0);
-console.log(`${packages.length} packages, ${byText.size} texts`);
-if (missing.length) console.log(`Without a licence file: ${missing.map(({ name, licence }) => `${name} (${licence})`).join(', ')}`);

@@ -15,7 +15,7 @@ updates:
     multi-ecosystem-group: "app"
 
   - package-ecosystem: "cargo"
-    directory: "/src-tauri"
+    directory: "/"
     patterns: ["*"]
     multi-ecosystem-group: "app"
 

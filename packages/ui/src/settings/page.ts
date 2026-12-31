@@ -1,0 +1,232 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+import { t } from '../core/i18n';
+import { call, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
+import { element } from '../ui/dom';
+import { Fields, formDialog } from '../ui/form';
+import { KIND_LABELS, newCheck, summary } from './checks';
+import { editEntry, secretOptions } from './entry-dialog';
+
+/** What the settings of both apps have in common: the tabs, the entries and the Grafana instances. */
+
+export interface Panel {
+  readonly title: string;
+  readonly build: () => HTMLElement[];
+}
+
+const content = document.getElementById('content')!;
+const notice = element('p', 'notice');
+notice.setAttribute('role', 'alert');
+notice.hidden = true;
+
+export let view: ConfigView;
+let panels: readonly Panel[] = [];
+let panel = 0;
+
+/** Shows the panels. Those of the app come after the ones for entries and Grafana. */
+export async function open(kinds: readonly Kind[], own: readonly Panel[]): Promise<void> {
+  panels = [
+    { title: t('Einträge', 'Entries'), build: () => entriesPanel(kinds) },
+    { title: 'Grafana', build: grafanaPanel },
+    ...own,
+  ];
+  await load();
+}
+
+export async function save(change: Partial<Config>, secrets: Readonly<Record<string, string>> = {}): Promise<void> {
+  await call('save_config', { config: { ...view.config, ...change }, secrets });
+  await load();
+}
+
+export async function load(): Promise<void> {
+  view = await call('load_config');
+  render();
+}
+
+/** For actions without a dialog that could show the error. */
+export async function run(action: () => Promise<unknown>): Promise<void> {
+  notice.hidden = true;
+  try {
+    await action();
+  } catch (error) {
+    notice.textContent = String(error);
+    notice.hidden = false;
+  }
+}
+
+export function button(text: string, action: () => Promise<unknown>, title = ''): HTMLButtonElement {
+  const node = element('button', '', text);
+  node.type = 'button';
+  if (title) {
+    node.title = title;
+    node.setAttribute('aria-label', title);
+  }
+  node.addEventListener('click', () => void run(action));
+  return node;
+}
+
+function render(): void {
+  if (view.problem !== null) {
+    const again = button(t('Neu laden', 'Reload'), async () => {
+      await call('reload_config');
+      await load();
+    });
+    content.replaceChildren(
+      element('h1', '', t('Die Konfiguration ist ungültig', 'The configuration is invalid')),
+      element('p', 'error', view.problem),
+      element('p', 'path', view.path),
+      element('p', '', t('Die Datei bleibt, wie sie ist. Bitte berichtige sie und lade sie neu.', 'The file stays as it is. Please correct it and reload.')),
+      again, notice,
+    );
+    return;
+  }
+  const tabs = element('nav');
+  tabs.setAttribute('role', 'tablist');
+  panels.forEach(({ title }, index) => {
+    const tab = element('button', '', title);
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(index === panel));
+    tab.addEventListener('click', () => {
+      panel = index;
+      notice.hidden = true;
+      render();
+    });
+    tabs.append(tab);
+  });
+  const body = element('div', 'panel');
+  body.setAttribute('role', 'tabpanel');
+  body.append(notice, ...panels[panel]!.build());
+  content.replaceChildren(tabs, body);
+}
+
+function moved<T>(items: readonly T[], from: number, to: number): T[] {
+  const copy = [...items];
+  copy.splice(to, 0, ...copy.splice(from, 1));
+  return copy;
+}
+
+/** One line of a list with its buttons. */
+function listItem(title: string, text: string, ...buttons: HTMLElement[]): HTMLElement {
+  const item = element('li');
+  const words = element('div', 'words');
+  words.append(element('strong', '', title), element('span', '', text));
+  item.append(words, ...buttons);
+  return item;
+}
+
+/** A first click asks, a second one removes. */
+function removeButton(what: string, action: () => Promise<unknown>): HTMLButtonElement {
+  const node = element('button', '', '✕');
+  node.type = 'button';
+  node.title = t(`${what} löschen`, `Delete ${what}`);
+  node.setAttribute('aria-label', node.title);
+  node.addEventListener('click', () => {
+    if (node.classList.contains('sure')) return void run(action);
+    node.classList.add('sure');
+    node.textContent = t('Löschen?', 'Delete?');
+  });
+  node.addEventListener('blur', () => {
+    node.classList.remove('sure');
+    node.textContent = '✕';
+  });
+  return node;
+}
+
+function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
+  const { config } = view;
+  const { entries } = config;
+  const edit = (entry: Entry) => editEntry(entry, config, view.secrets.includes(`check:${entry.id}`), (changed, secret) => {
+    const known = entries.some((it) => it.id === changed.id);
+    const next = known ? entries.map((it) => (it.id === changed.id ? changed : it)) : [...entries, changed];
+    return save({ entries: next }, secret ? { [`check:${changed.id}`]: secret } : {});
+  });
+
+  const kind = element('select');
+  kind.setAttribute('aria-label', t('Art', 'Kind'));
+  for (const value of kinds) kind.add(new Option(KIND_LABELS[value], value));
+  const add = button(t('Hinzufügen …', 'Add …'), async () => {
+    if (['grafana', 'loki'].includes(kind.value) && !config.grafana.length) {
+      throw t('Lege zuerst unter „Grafana“ eine Instanz an.', 'First add an instance under "Grafana".');
+    }
+    await edit({ id: crypto.randomUUID(), name: '', group: entries.at(-1)?.group ?? '', paused: false, link: '', check: newCheck(kind.value as Kind), ...(kind.value === 'loki' ? { interval: 300 } : {}) });
+  });
+  add.className = 'primary';
+  const bar = element('div', 'bar');
+  bar.append(kind, add);
+
+  const list = element('ul', 'items');
+  const instanceName = (id: string) => config.grafana.find((it) => it.id === id)?.name ?? '?';
+  entries.forEach((entry, index) => {
+    const up = button('↑', () => save({ entries: moved(entries, index, index - 1) }), t('Nach oben', 'Move up'));
+    up.disabled = index === 0;
+    const down = button('↓', () => save({ entries: moved(entries, index, index + 1) }), t('Nach unten', 'Move down'));
+    down.disabled = index === entries.length - 1;
+    const pause = button(entry.paused ? '▶' : '⏸', () => save({ entries: entries.map((it) => (it === entry ? { ...it, paused: !it.paused } : it)) }), entry.paused ? t('Fortsetzen', 'Resume') : t('Pausieren', 'Pause'));
+    const text = `${KIND_LABELS[entry.check.type]} · ${summary(entry.check, instanceName)}`;
+    const item = listItem(
+      entry.group ? `${entry.group} › ${entry.name}` : entry.name, text, up, down, pause,
+      button(t('Bearbeiten …', 'Edit …'), () => edit(entry)),
+      removeButton(entry.name, () => save({ entries: entries.filter((it) => it !== entry) })),
+    );
+    item.classList.toggle('paused', entry.paused);
+    list.append(item);
+  });
+  return [bar, entries.length ? list : element('p', 'empty', t('Wähle eine Art und füge den ersten Eintrag hinzu.', 'Choose a kind and add the first entry.'))];
+}
+
+function grafanaPanel(): HTMLElement[] {
+  const { grafana, entries } = view.config;
+  const edit = (instance: Grafana) => {
+    const holder = `grafana:${instance.id}`;
+    const fields = new Fields();
+    fields.text('name', 'Name', instance.name, { required: true });
+    fields.text('url', t('Adresse', 'Address'), instance.url, { required: true, type: 'url' });
+    fields.text('token', 'Token', '', { ...secretOptions(view.secrets.includes(holder)) });
+    const hint = element('small', '', t(
+      'Lege in Grafana unter „Administration › Users and access › Service accounts“ ein Konto mit der Rolle „Viewer“ und ein Token dafür an.',
+      'In Grafana, create an account with the role "Viewer" under "Administration › Users and access › Service accounts", and a token for it.',
+    ));
+    return formDialog('Grafana', [fields.node, hint], () => {
+      const changed = { id: instance.id, name: fields.value('name'), url: fields.value('url') };
+      const known = grafana.some((it) => it.id === instance.id);
+      const next = known ? grafana.map((it) => (it.id === instance.id ? changed : it)) : [...grafana, changed];
+      const token = fields.value('token');
+      return save({ grafana: next }, token ? { [holder]: token } : {});
+    });
+  };
+  const add = button(t('Hinzufügen …', 'Add …'), () => edit({ id: crypto.randomUUID(), name: '', url: 'https://' }));
+  add.className = 'primary';
+  const bar = element('div', 'bar');
+  bar.append(add);
+  const list = element('ul', 'items');
+  for (const instance of grafana) {
+    const token = view.secrets.includes(`grafana:${instance.id}`) ? '' : ` · ${t('Token fehlt', 'token is missing')}`;
+    list.append(listItem(
+      instance.name, instance.url + token, button(t('Bearbeiten …', 'Edit …'), () => edit(instance)),
+      removeButton(instance.name, async () => {
+        if (entries.some(({ check }) => (check.type === 'grafana' || check.type === 'loki') && check.instance === instance.id)) {
+          throw t(`Einträge verwenden „${instance.name}“ noch.`, `Entries still use "${instance.name}".`);
+        }
+        await save({ grafana: grafana.filter((it) => it !== instance) });
+      }),
+    ));
+  }
+  return [bar, grafana.length ? list : element('p', 'empty', t('Noch keine Instanz.', 'No instance yet.'))];
+}

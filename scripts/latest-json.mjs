@@ -32,8 +32,8 @@ const PLATFORMS = {
 };
 
 const [tag, directory] = process.argv.slice(2);
-const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json', 'utf8'));
+const version = JSON.parse(readFileSync('apps/desktop/package.json', 'utf8')).version;
 if (tag !== `v${version}`) throw new Error(`tag ${tag} does not match version ${version}`);
 if (!config.plugins.updater.pubkey) throw new Error('no public key in tauri.conf.json: the app could not verify updates');
 

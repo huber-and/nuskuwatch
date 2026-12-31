@@ -24,10 +24,10 @@ import { readFileSync } from 'node:fs';
 const [tag] = process.argv.slice(2);
 const read = (path) => readFileSync(path, 'utf8');
 const versions = {
-  'package.json': JSON.parse(read('package.json')).version,
-  'package-lock.json': JSON.parse(read('package-lock.json')).version,
-  'src-tauri/Cargo.toml': /^version = "(.+)"$/m.exec(read('src-tauri/Cargo.toml'))?.[1],
-  'src-tauri/Cargo.lock': /name = "nuskuwatch"\r?\nversion = "(.+)"/.exec(read('src-tauri/Cargo.lock'))?.[1],
+  'apps/desktop/package.json': JSON.parse(read('apps/desktop/package.json')).version,
+  'package-lock.json': JSON.parse(read('package-lock.json')).packages['apps/desktop'].version,
+  'apps/desktop/src-tauri/Cargo.toml': /^version = "(.+)"$/m.exec(read('apps/desktop/src-tauri/Cargo.toml'))?.[1],
+  'Cargo.lock': /name = "nuskuwatch"\r?\nversion = "(.+)"/.exec(read('Cargo.lock'))?.[1],
 };
 const wrong = Object.entries(versions).filter(([, version]) => tag !== `v${version}`);
 if (wrong.length) throw new Error(`tag ${tag} does not match ${wrong.map(([file, version]) => `${file} (${version})`).join(', ')}`);

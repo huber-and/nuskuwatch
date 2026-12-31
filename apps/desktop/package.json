@@ -1,0 +1,17 @@
+{
+  "name": "nuskuwatch",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@nuskuwatch/ui": "0.0.0",
+    "@tauri-apps/api": "2.13.0"
+  }
+}

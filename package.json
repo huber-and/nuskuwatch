@@ -1,18 +1,18 @@
 {
-  "name": "nuskuwatch",
+  "name": "nuskuwatch-workspace",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.1.0",
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
-    "licenses": "node scripts/third-party.mjs",
-    "tauri": "tauri"
-  },
-  "dependencies": {
-    "@tauri-apps/api": "2.13.0"
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "dev": "npm run dev --workspace apps/desktop",
+    "tauri": "npm run tauri --workspace apps/desktop --",
+    "licenses": "node scripts/third-party.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

@@ -1,0 +1,44 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+@import '@nuskuwatch/ui/styles.css';
+
+/* Popover */
+.popover { height: 100vh; overflow: hidden; border: 1px solid var(--border); }
+.popover #content { display: flex; flex-direction: column; height: 100%; }
+.popover header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; background: var(--chrome); border-bottom: 1px solid var(--border); }
+.popover h1 { flex: 1; font-size: 13px; }
+.popover .notice { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.popover .offer { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.offer span { flex: 1; }
+.popover .list { flex: 1; min-height: 0; overflow-y: auto; }
+.popover h2 { padding: 8px 10px 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.popover article { padding: 5px 10px; }
+.popover article:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.popover article.paused { opacity: 0.6; }
+.line, .popover li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.popover .name { flex: 1; min-width: 0; text-align: left; }
+.popover button.name { padding: 0; border: 0; background: none; }
+.popover button.name:hover { text-decoration: underline; }
+.popover .line .name { font-weight: 600; }
+.popover .line button:not(.name), .popover li button:not(.name) { padding: 0 6px; font-size: 11px; }
+.popover li .latency { flex: 0 1 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message { padding-left: 21px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.popover .toggle { margin-left: -4px; padding: 0 4px; border: 0; }
+.popover ul { margin: 2px 0 2px 21px; list-style: none; }
+.popover li { padding: 2px 0; }
