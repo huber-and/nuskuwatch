@@ -285,6 +285,8 @@ function grafanaForm(check: Extract<Check, { type: 'grafana' }>, config: Config)
   const fields = new Fields();
   chooseInstance(fields, check.instance, config);
   fields.area('folders', t('Ordner', 'Folders'), check.folders.join('\n'), t('Einer je Zeile. Leer: alle.', 'One per line. Empty: all.'));
+  fields.area('groups', t('Regelgruppen', 'Rule groups'), (check.groups ?? []).join('\n'), t('Eine je Zeile. Leer: alle.', 'One per line. Empty: all.'));
+  fields.area('without', t('Ohne Regelgruppen', 'Without rule groups'), (check.without ?? []).join('\n'), t('Eine je Zeile. Für Gruppen, die ein anderer Eintrag zeigt.', 'One per line. For groups that another entry shows.'));
   fields.area('labels', 'Labels', formatLabels(check.labels), t('Je Zeile name=wert. Alle müssen passen.', 'One name=value per line. All have to match.'));
   fields.choice('firing', t('Ein ausgelöster Alarm ist', 'A firing alert is'), check.firing, {
     down: t('eine Störung', 'a failure'),
@@ -297,6 +299,8 @@ function grafanaForm(check: Extract<Check, { type: 'grafana' }>, config: Config)
       type: 'grafana',
       instance: fields.value('instance'),
       folders: lines(fields.value('folders')),
+      groups: lines(fields.value('groups')),
+      without: lines(fields.value('without')),
       labels: parseLabels(fields.value('labels')),
       firing: fields.value('firing') as 'down' | 'warning' | 'severity',
     }),

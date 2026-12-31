@@ -46,6 +46,7 @@ struct Data {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Group {
+    name: String,
     /// The title of the folder.
     file: String,
     rules: Vec<RawRule>,
@@ -66,6 +67,7 @@ struct RawRule {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     folder: String,
+    group: String,
     uid: String,
     name: String,
     state: String,
@@ -145,6 +147,7 @@ fn rules_in(body: &[u8]) -> Result<Vec<Rule>, String> {
             }
             rules.push(Rule {
                 folder: group.file.clone(),
+                group: group.name.clone(),
                 uid: rule.uid,
                 name: rule.name,
                 state: rule.state.to_lowercase(),
@@ -157,23 +160,31 @@ fn rules_in(body: &[u8]) -> Result<Vec<Rule>, String> {
     Ok(rules)
 }
 
-/// The rules an entry asks for. Only those that need attention become details.
-pub fn judge(
-    rules: &[Rule],
-    instance: &Grafana,
-    folders: &[String],
-    labels: &BTreeMap<String, String>,
-    firing: Firing,
-) -> Outcome {
-    let wanted: Vec<&Rule> = rules
-        .iter()
-        .filter(|rule| folders.is_empty() || folders.contains(&rule.folder))
-        .filter(|rule| {
-            labels
+/// Which rules an entry is about. What is empty does not matter.
+#[derive(Clone, Copy, Debug)]
+pub struct Filter<'a> {
+    pub folders: &'a [String],
+    pub groups: &'a [String],
+    /// Groups that are left out.
+    pub without: &'a [String],
+    pub labels: &'a BTreeMap<String, String>,
+}
+
+impl Filter<'_> {
+    fn wants(&self, rule: &Rule) -> bool {
+        (self.folders.is_empty() || self.folders.contains(&rule.folder))
+            && (self.groups.is_empty() || self.groups.contains(&rule.group))
+            && !self.without.contains(&rule.group)
+            && self
+                .labels
                 .iter()
                 .all(|(key, value)| rule.labels.get(key) == Some(value))
-        })
-        .collect();
+    }
+}
+
+/// The rules an entry asks for. Only those that need attention become details.
+pub fn judge(rules: &[Rule], instance: &Grafana, filter: Filter, firing: Firing) -> Outcome {
+    let wanted: Vec<&Rule> = rules.iter().filter(|rule| filter.wants(rule)).collect();
     if wanted.is_empty() {
         return Outcome::new(
             State::Unknown,
@@ -299,8 +310,12 @@ mod tests {
         judge(
             &rules,
             &instance("https://g/sub/"),
-            &folders,
-            &labels.collect(),
+            Filter {
+                folders: &folders,
+                groups: &[],
+                without: &[],
+                labels: &labels.collect(),
+            },
             firing,
         )
     }
@@ -324,6 +339,25 @@ mod tests {
         let mixed = judged(&["Mixed"], &[], Firing::Down);
         assert_eq!(mixed.state, State::Down);
         assert_eq!(mixed.details[0].message, "Firing · No data");
+    }
+
+    #[test]
+    fn a_group_goes_to_one_entry_and_not_to_the_other() {
+        let rules = rules_in(ANSWER.as_bytes()).unwrap();
+        let names = |groups: &[String], without: &[String]| -> Vec<String> {
+            let filter = Filter {
+                folders: &[],
+                groups,
+                without,
+                labels: &BTreeMap::new(),
+            };
+            let wanted = rules.iter().filter(|rule| filter.wants(rule));
+            wanted.map(|rule| rule.name.clone()).collect()
+        };
+        let g = ["g".to_string()];
+        assert_eq!(names(&g, &[]), ["Latency", "Errors", "Disk"]);
+        assert_eq!(names(&[], &g), ["Query", "Gone", "Servers"]);
+        assert_eq!(names(&[], &[]).len(), 6);
     }
 
     #[test]

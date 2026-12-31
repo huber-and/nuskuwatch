@@ -164,6 +164,12 @@ pub enum Check {
         /// Titles of folders. Empty: all.
         #[serde(default)]
         folders: Vec<String>,
+        /// Names of rule groups. Empty: all.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<String>,
+        /// Names of rule groups to leave out, because another entry shows them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        without: Vec<String>,
         /// All of them have to match.
         #[serde(default)]
         labels: BTreeMap<String, String>,

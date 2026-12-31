@@ -9,7 +9,7 @@ a click shows what is behind it.
   time left on TLS certificates, and ping.
 - **Kubernetes.** Whether the Deployments, StatefulSets and DaemonSets of a namespace have the replicas they want. It goes through your
   installed `kubectl` and only reads.
-- **Grafana.** The state of the alert rules Grafana manages, filtered by folder and label.
+- **Grafana.** The state of the alert rules Grafana manages, filtered by folder, rule group and label.
 - **Log lines.** Counts the lines a LogQL query finds in Loki, through the same Grafana, and warns from a number you choose.
 - **Logs.** A button opens the log of a workload, or a local log file, in
   [NabuEdit](https://github.com/huber-and/nabuedit), at the moment the trouble began.

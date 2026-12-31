@@ -123,6 +123,10 @@ export type Check =
       readonly type: 'grafana';
       readonly instance: string;
       readonly folders: readonly string[];
+      /** Names of rule groups. Without any: all. */
+      readonly groups?: readonly string[];
+      /** Names of rule groups to leave out, because another entry shows them. */
+      readonly without?: readonly string[];
       readonly labels: Readonly<Record<string, string>>;
       readonly firing: 'down' | 'warning' | 'severity';
     }

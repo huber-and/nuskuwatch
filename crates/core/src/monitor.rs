@@ -479,10 +479,20 @@ impl Monitor {
                 let judge = |entry: &Entry| match &entry.check {
                     Check::Grafana {
                         folders,
+                        groups,
+                        without,
                         labels,
                         firing,
                         ..
-                    } => grafana::judge(&rules, instance, folders, labels, *firing),
+                    } => {
+                        let filter = grafana::Filter {
+                            folders,
+                            groups,
+                            without,
+                            labels,
+                        };
+                        grafana::judge(&rules, instance, filter, *firing)
+                    }
                     _ => unreachable!("grouped by source"),
                 };
                 (entries.iter().map(judge).collect(), Access::Open)

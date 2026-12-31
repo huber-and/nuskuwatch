@@ -62,7 +62,7 @@ export function summary(check: Check, instanceName: (id: string) => string): str
     case 'workloads':
       return `${check.context} › ${check.namespace}${check.names.length ? ` › ${check.names.map((name) => name.split('/')[1]).join(', ')}` : ''}`;
     case 'grafana':
-      return [instanceName(check.instance), ...check.folders, formatLabels(check.labels).replaceAll('\n', ', ')].filter(Boolean).join(' › ');
+      return [instanceName(check.instance), ...check.folders, ...(check.groups ?? []), formatLabels(check.labels).replaceAll('\n', ', ')].filter(Boolean).join(' › ');
     case 'loki':
       return `${instanceName(check.instance)} › ${check.query}`;
   }

@@ -140,10 +140,11 @@ test('a new entry can be tried before it is stored', async () => {
   await vi.waitFor(() => expect(field('name')).toBeTruthy());
   field('name').value = 'Alarme';
   field('labels').value = 'team=a';
+  field('groups').value = 'nats\n';
   button('Testen').click();
   await vi.waitFor(() => expect(document.querySelector('.outcome')!.textContent).toContain('HTTP 200 (42 ms)'));
   const [trial] = called(mock, 'try_entry') as Array<{ entry: unknown }>;
-  expect(trial!.entry).toMatchObject({ name: 'Alarme', group: 'Prod', check: { type: 'grafana', instance: 'g', labels: { team: 'a' } } });
+  expect(trial!.entry).toMatchObject({ name: 'Alarme', group: 'Prod', check: { type: 'grafana', instance: 'g', groups: ['nats'], without: [], labels: { team: 'a' } } });
   expect(called(mock, 'save_config')).toEqual([]);
 });
 
