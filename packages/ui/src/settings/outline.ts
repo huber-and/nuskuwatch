@@ -59,12 +59,13 @@ export function moved<T>(items: readonly T[], from: number, to: number): T[] {
   return copy;
 }
 
-/** Gives a system another name, group or symbol. With the name of another system of that group they become one. */
-export function changeSystem(entries: readonly Entry[], block: Block, { group, system, symbol }: { group: string; system: string; symbol: string }): Entry[] {
+/** Gives a system another name, group, symbol or dashboard. With the name of another system of that group they become one. */
+export function changeSystem(entries: readonly Entry[], block: Block, { group, system, symbol, dashboard }: { group: string; system: string; symbol: string; dashboard: string }): Entry[] {
   return entries.map((entry) => {
     if (!block.entries.includes(entry)) return entry;
-    const { symbol: _, ...rest } = entry;
+    const { symbol: _, dashboard: __, ...rest } = entry;
     // The first one speaks for the system.
-    return { ...rest, group, system, ...(symbol && entry === block.entries[0] ? { symbol } : {}) };
+    if (entry !== block.entries[0]) return { ...rest, group, system };
+    return { ...rest, group, system, ...(symbol ? { symbol } : {}), ...(dashboard ? { dashboard } : {}) };
   });
 }

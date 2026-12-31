@@ -33,6 +33,14 @@ interface CheckForm {
   secret?(): string;
 }
 
+/** The dashboard of a system, or of an entry without one. */
+export function dashboardField(fields: Fields, dashboard = ''): void {
+  fields.text('dashboard', t('Grafana-Dashboard', 'Grafana dashboard'), dashboard, {
+    type: 'url', placeholder: 'https://…/d/…',
+    hint: t('Adresse aus dem Browser. NuskuBoard auf dem iPad zeigt die Diagramme beim Antippen.', 'The address from the browser. NuskuBoard on the iPad shows the charts on a tap.'),
+  });
+}
+
 /** `save` gets the entry and a secret if one was entered. It throws to keep the dialog open. */
 export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save: (entry: Entry, secret: string | undefined) => Promise<void>): Promise<boolean> {
   const general = new Fields();
@@ -55,12 +63,13 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
   const more = new Fields();
   more.number('interval', t('Intervall in Sekunden', 'Interval in seconds'), entry.interval, 10, 86400, { optional: true, placeholder: String(config.settings.interval) });
   more.text('link', t('Link beim Anklicken', 'Link on click'), entry.link, { type: 'url', placeholder: 'https://' });
+  dashboardField(more, entry.dashboard);
   more.text('log', 'Log', formatLog(entry.log), {
     hint: t('Zeigt NabuEdit: ein Pfad oder Kontext/Namespace/deployment/Name', 'Shown in NabuEdit: a path or context/namespace/deployment/name'),
   });
   more.tick('paused', t('Pausiert', 'Paused'), entry.paused);
   const details = element('details');
-  details.open = Boolean(entry.interval || entry.link || entry.log || entry.paused);
+  details.open = Boolean(entry.interval || entry.link || entry.dashboard || entry.log || entry.paused);
   details.append(element('summary', '', t('Weitere Angaben', 'More')), more.node);
 
   const read = (): Entry => {
@@ -68,6 +77,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
     const log = parseLog(more.value('log'));
     const chosen = symbol.value();
     const system = general.value('system');
+    const dashboard = more.value('dashboard');
     return {
       id: entry.id,
       name: general.value('name'),
@@ -76,6 +86,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
       link: more.value('link'),
       check: form.read(),
       ...(interval === undefined ? {} : { interval }),
+      ...(dashboard ? { dashboard } : {}),
       ...(log ? { log } : {}),
       ...(system ? { system } : {}),
       ...(chosen ? { symbol: chosen } : {}),

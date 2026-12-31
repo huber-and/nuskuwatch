@@ -158,3 +158,32 @@ test('the settings offer only what an iPad can check, and keep what it does not 
   expect(mock.config.settings.rotate).toBe(0);
   expect(mock.config.settings.kubectl).toBe('/opt/kubectl');
 });
+
+test('a tap on a system shows its charts, and the way back', async () => {
+  const mock = await open('dashboard');
+  const label = 'Diagramme von „MQTT“ zeigen';
+  const system = () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.closest('article')!;
+  system().click();
+  await vi.waitFor(() => expect(document.querySelectorAll('figure')).toHaveLength(10));
+  expect(mock.calls).toContainEqual(['dashboard', { id: 'Prod/MQTT/Port' }]);
+  expect(text('.closer h2')).toBe('Prod › MQTT');
+  expect(text('.closer .bar p')).toContain('nicht darstellbar: Ohne Abholer');
+  // The problems elsewhere stay in sight, and a new status does not close it.
+  await mock.show({});
+  expect(text('h1')).toBe('3 von 25 auffällig');
+  expect(document.querySelectorAll('figure')).toHaveLength(10);
+  expect(text('.stat .down strong')).toBe('3');
+  expect(text('figure .error')).toContain('parse error');
+  document.querySelector<HTMLElement>('[aria-label="Alles jetzt prüfen"]')!.click();
+  await vi.waitFor(() => expect(mock.calls.filter(([name]) => name === 'dashboard')).toHaveLength(2));
+  button('‹ Übersicht').click();
+  expect(document.querySelector('.closer')).toBeNull();
+  expect(system()).toBeTruthy();
+});
+
+test('charts that cannot be had say why', async () => {
+  const mock = await open('dashboard', (it) => (it.charts = 'Grafana: HTTP 403'));
+  document.querySelector<HTMLElement>('.tiles .charts')!.click();
+  await vi.waitFor(() => expect(text('.closer .error')).toBe('Grafana: HTTP 403'));
+  expect(mock.status.entries.length).toBeGreaterThan(0);
+});

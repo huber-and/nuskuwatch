@@ -16,13 +16,16 @@
  * @author Andreas Huber
  */
 
+import refresh from '@tabler/icons/outline/refresh.svg?raw';
+import settings from '@tabler/icons/outline/settings.svg?raw';
 import { t } from '@nuskuwatch/ui/core/i18n';
 import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title, worst, type System } from '@nuskuwatch/ui/core/states';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
-import { symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
+import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on } from '../platform/backend';
+import { closer, type Closer } from './closer';
 
 const content = document.getElementById('content')!;
 let status: Status;
@@ -41,6 +44,8 @@ const READING = 60;
 let rotate = 0;
 let playing = true;
 let current: string | undefined;
+/** A system that is shown on its own, with its charts. */
+let opened: Closer | undefined;
 let turn: ReturnType<typeof setTimeout> | undefined;
 
 /** Whether it is rather the iPad that is cut off than every single server. */
@@ -68,7 +73,7 @@ function render(): void {
   }
   const shown = lost ? known ?? status : status;
   document.body.classList.toggle('lost', lost);
-  content.replaceChildren(header(shown, lost), ...body(shown, lost));
+  content.replaceChildren(header(shown, lost), ...(opened ? [opened.node] : body(shown, lost)));
 }
 
 function header({ entries, overall }: Status, lost: boolean): HTMLElement {
@@ -79,11 +84,16 @@ function header({ entries, overall }: Status, lost: boolean): HTMLElement {
   words.append(element('h1', '', lost ? t('Keine Verbindung', 'No connection') : waiting ? t('Wird geprüft …', 'Checking …') : entries.length ? title(entries) : 'NuskuBoard'));
   if (lost) words.append(element('p', '', t(`Stand von ${timeOfDay(lostAt!)}`, `As of ${timeOfDay(lostAt!)}`)));
   else if (last) words.append(element('p', '', t(`Zuletzt geprüft um ${timeOfDay(last)}`, `Last checked at ${timeOfDay(last)}`)));
-  const check = button(t('Prüfen', 'Check'), t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null }));
+  const check = button('', t('Alles jetzt prüfen', 'Check everything now'), () => {
+    opened?.reload();
+    return call('check_now', { id: null });
+  });
+  check.append(icon(refresh));
+  const setup = button('', t('Einstellungen', 'Settings'), () => location.assign('settings.html'));
+  setup.append(icon(settings));
   check.classList.toggle('busy', entries.some((entry) => entry.checking));
   head.append(
-    lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), check,
-    button('⚙', t('Einstellungen', 'Settings'), () => location.assign('settings.html')),
+    lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), check, setup,
   );
   return head;
 }
@@ -140,18 +150,46 @@ function show(name: string, seconds: number): void {
 
 function schedule(seconds: number): void {
   clearTimeout(turn);
-  if (!rotate || !playing) return;
+  if (!rotate || !playing || opened) return;
   turn = setTimeout(() => {
     const names = groupNames(status.entries);
     show(names[(names.indexOf(current ?? '') + 1) % names.length] ?? '', rotate);
   }, seconds * 1000);
 }
 
+/** With a dashboard, a tap anywhere shows its charts. The name is a button for those who do not tap. */
+function name(node: HTMLElement, system: System): HTMLElement[] {
+  const id = system.entries.find((entry) => entry.hasDashboard)?.id;
+  if (id === undefined) return [element('strong', 'name', system.name)];
+  const open = button(system.name, t(`Diagramme von „${system.name}“ zeigen`, `Show the charts of "${system.name}"`), () => look(system, id));
+  open.className = 'name';
+  node.classList.add('charts');
+  node.addEventListener('click', (event) => {
+    if (!(event.target as Element).closest('button')) look(system, id);
+  });
+  return [open, picture('chart-line', 'http')];
+}
+
+function look(system: System, id: string): void {
+  const top = scrollY;
+  const back = () => {
+    opened?.close();
+    opened = undefined;
+    schedule(rotate);
+    render();
+    scrollTo(0, top);
+  };
+  opened = closer(system, id, back);
+  clearTimeout(turn);
+  render();
+  scrollTo(0, 0);
+}
+
 /** Something that is wrong, readable from afar. What is fine in the same system follows in short. */
 function card(system: System): HTMLElement {
   const node = element('article', system.state);
   const head = element('div', 'line');
-  head.append(systemSymbol(system), element('strong', 'name', system.name));
+  head.append(systemSymbol(system), ...name(node, system));
   if (system.group) head.append(element('span', 'group', system.group));
   node.append(head);
   const wrong = system.entries.filter((entry) => entry.state === 'down' || entry.state === 'warning');
@@ -188,7 +226,7 @@ function detailList(details: readonly Detail[]): HTMLElement {
 function tile(system: System): HTMLElement {
   const node = element('article', system.state);
   const head = element('div', 'line');
-  head.append(systemSymbol(system), element('strong', 'name', system.name));
+  head.append(systemSymbol(system), ...name(node, system));
   node.append(head);
   if (system.several) node.append(checkList(system.entries));
   else head.append(element('span', 'said', brief(system.entries[0]!)));

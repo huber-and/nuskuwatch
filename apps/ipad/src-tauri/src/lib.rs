@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nuskuwatch_core::config::{Config, Entry};
+use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::lang;
 use nuskuwatch_core::monitor::{Monitor, Status};
 use nuskuwatch_core::secrets::Secrets;
@@ -124,6 +125,12 @@ async fn try_entry(
     session::try_entry(monitor.inner().clone(), entry, config, secret).await
 }
 
+/// The charts behind an entry.
+#[tauri::command]
+async fn dashboard(monitor: tauri::State<'_, Monitoring>, id: String) -> Result<Dashboard, String> {
+    monitor.dashboard(&id).await
+}
+
 /// Keeps the screen on, so that the dashboard can be read from afar.
 #[tauri::command]
 fn keep_awake(app: AppHandle, on: bool) -> Result<(), String> {
@@ -163,6 +170,7 @@ pub fn run() {
             save_config,
             import_config,
             try_entry,
+            dashboard,
             keep_awake
         ])
         .setup(|app| {

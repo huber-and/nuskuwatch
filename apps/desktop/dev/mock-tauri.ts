@@ -27,7 +27,7 @@ const outcome = (state: Outcome['state'], message: string, latencyMs: number | n
 const detail = (name: string, state: Detail['state'], message: string, more: Partial<Detail> = {}): Detail => ({ name, state, message, link: null, workload: null, ...more });
 const entry = (id: string, group: string, kind: EntryStatus['kind'], result: Outcome | null, more: Partial<EntryStatus> = {}): EntryStatus => ({
   id, name: id, group, system: '', symbol: '', kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
-  unconfirmed: false, outcome: result, link: null, hasLog: false, confirmable: false, off: false, ...more,
+  unconfirmed: false, outcome: result, link: null, hasLog: false, hasDashboard: false, confirmable: false, off: false, ...more,
 });
 
 export const mock = {

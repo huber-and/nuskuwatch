@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 
 use crate::checks::{grafana, http, loki, ping, tcp, tls, workloads};
 use crate::config::{origin, Auth, Check, Config, Entry, Grafana, Log};
+use crate::dashboard::{self, Dashboard};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
 use crate::notify::Notices;
@@ -136,6 +137,8 @@ pub struct EntryStatus {
     outcome: Option<Outcome>,
     link: Option<String>,
     has_log: bool,
+    /// Whether there are charts to show.
+    has_dashboard: bool,
     /// Something in a log that stays until the user has seen it.
     confirmable: bool,
     /// Turned off on purpose, so that "ok" does not mean that it runs.
@@ -262,6 +265,16 @@ impl Monitor {
         source.due = 0;
         drop(inner);
         self.wake.notify_one();
+    }
+
+    /// The charts behind an entry.
+    pub async fn dashboard(&self, id: &str) -> Result<Dashboard, String> {
+        let context = Context::new(self.config());
+        let entry = context.config.entries.iter().find(|it| it.id == id);
+        let link = entry.map_or("", |it| it.dashboard.as_str());
+        let (instance, address) = dashboard::address(link, &context.config.grafana)?;
+        let (instance, token) = self.grafana(&instance.id, &context).await?;
+        dashboard::load(&address, instance, token.as_deref(), now() / 1000).await
     }
 
     pub fn mute(&self, until: Option<i64>) {
@@ -699,6 +712,7 @@ impl Inner {
             outcome,
             link: self.link_of(entry),
             has_log: entry.log.is_some() || only_workload,
+            has_dashboard: !entry.dashboard.is_empty(),
             confirmable: !entry.paused
                 && self
                     .logs

@@ -20,7 +20,7 @@
 import type { Config, Detail, EntryStatus, Kind, Outcome, State, Status } from '@nuskuwatch/ui/platform/backend';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Backend, BackendCommand } from '../src/platform/backend';
+import type { Backend, BackendCommand, Charts, Panel } from '../src/platform/backend';
 
 /** What the names in this example are about. */
 const symbols: Readonly<Record<string, string>> = {
@@ -30,7 +30,7 @@ const symbols: Readonly<Record<string, string>> = {
 
 export function entry(name: string, group: string, state: State, message: string, latencyMs: number | null = null, details: Detail[] = []): EntryStatus {
   const outcome: Outcome = { state, message, latencyMs, at: null, details };
-  return { id: `${group}/${name}`, name, group, system: '', symbol: symbols[name] ?? '', kind: name === 'Alarme' ? 'grafana' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false, confirmable: false, off: false };
+  return { id: `${group}/${name}`, name, group, system: '', symbol: symbols[name] ?? '', kind: name === 'Alarme' ? 'grafana' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false, hasDashboard: false, confirmable: false, off: false };
 }
 
 const alert = (name: string, state: State): Detail => ({ name, state, message: 'ausgelöst', link: null, workload: null });
@@ -47,7 +47,7 @@ const entries = [
   ...system('Konsole', 'Prod', [web(59), log]),
   ...system('Werkstatt', 'Prod', [web(66), log, ['Gateway-Log', 'loki', 'ok', '0 Zeilen in 5 min']]),
   ...system('Berichte', 'Prod', [web(94), ['Zertifikat', 'tls', 'ok', 'Noch 62 Tage gültig', 30]]),
-  ...system('MQTT', 'Prod', [['Port', 'tcp', 'ok', 'Port offen', 24], log]),
+  ...system('MQTT', 'Prod', [['Port', 'tcp', 'ok', 'Port offen', 24], log]).map((it) => ({ ...it, hasDashboard: it.name === 'Port' })),
   ...system('Gateway', 'Prod', [['Log', 'loki', 'warning', '7 Zeilen in 5 min']]).map((it) => ({ ...it, confirmable: true, outcome: { ...it.outcome!, at: Date.now() - 20 * 60_000, details: [alert('Timeout beim Lesen der Datenbank', 'warning')] } })),
   entry('Alarme', 'Prod', 'down', '2 von 48 Regeln ausgelöst', null, [alert('Speicher fast voll', 'down'), alert('Warteschlange wächst', 'warning')]),
   entry('Kundenverwaltung', 'Prod', 'ok', 'HTTP 200', 52),
@@ -60,7 +60,38 @@ const entries = [
   entry('Router', '', 'ok', 'Port offen', 2),
 ];
 
+/** Something that goes up and down, the same every time. */
+function wave(name: string, height: number, phase: number, gap = false): Panel['series'][number] {
+  const now = Math.floor(Date.now() / 1000);
+  const points = Array.from({ length: 200 }, (_, index) => [now - (199 - index) * 108, height * (1 + 0.6 * Math.sin(index / 17 + phase) + 0.2 * Math.sin(index / 3 + phase))] as const);
+  return { name, points: gap ? points.filter((_, index) => index < 90 || index > 110) : points };
+}
+
+function chart(title: string, kind: Panel['kind'], width: number, unit: string, series: Panel['series'], more: Partial<Panel> = {}): Panel {
+  return { title, kind, width, unit, decimals: null, min: kind === 'lines' ? 0 : null, max: null, calc: 'lastNotNull', steps: [{ value: null, color: 'green' }], step: 108, series, more: 0, error: null, ...more };
+}
+
+const names = ['orders', 'billing', 'telemetry-ingest', 'notifications', 'audit', 'search-index', 'reports', 'a-consumer-with-a-really-long-name-that-does-not-fit'];
+
+export const charts: Charts = {
+  title: 'Nachrichten', from: Math.floor(Date.now() / 1000) - 21_600, to: Math.floor(Date.now() / 1000), skipped: ['Ohne Abholer'],
+  panels: [
+    chart('Speicher belegt', 'stat', 4, 'percentunit', [wave('', 0.7, 0)], { steps: [{ value: null, color: 'green' }, { value: 0.5, color: 'orange' }, { value: 0.95, color: 'red' }] }),
+    chart('Streams', 'stat', 4, 'short', [{ name: '', points: [[0, 14]] }]),
+    chart('Verbindungen', 'stat', 4, 'short', [{ name: '', points: [[0, 12_345]] }]),
+    chart('Fehler', 'stat', 4, 'short', [{ name: '', points: [[0, 3]] }], { steps: [{ value: null, color: 'green' }, { value: 1, color: 'red' }] }),
+    chart('Größe je Knoten', 'stat', 8, 'bytes', [wave('knoten-1', 3e9, 0), wave('knoten-2', 2e9, 1)]),
+    chart('Rückstand je Abholer', 'lines', 12, 'short', names.map((name, index) => wave(name, 900 / (index + 1), index, index === 1)), { more: 2 }),
+    chart('Nachrichten je Stream', 'lines', 12, 'cps', names.slice(0, 3).map((name, index) => wave(name, 4 / (index + 1), index * 2))),
+    chart('Arbeitsspeicher', 'lines', 8, 'bytes', [wave('knoten-1', 9e7, 1)]),
+    chart('Prozessor', 'lines', 8, 'percent', [wave('knoten-1', 12, 2)], { error: 'Grafana: HTTP 400 parse error', series: [] }),
+    chart('Schnittstellenfehler', 'lines', 8, 'cps', [{ name: 'knoten-1', points: Array.from({ length: 200 }, (_, index) => [Math.floor(Date.now() / 1000) - (199 - index) * 108, 0] as const) }]),
+  ],
+};
+
 export const mock = {
+  /** What a dashboard answers. A text is a refusal. */
+  charts: charts as Charts | string,
   language: 'de' as 'de' | 'en',
   /** What was called, with its arguments. */
   calls: [] as Array<[string, unknown]>,
@@ -101,6 +132,10 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   },
   try_entry: () => mock.status.entries[0]!.outcome!,
   keep_awake: () => undefined,
+  dashboard: () => {
+    if (typeof mock.charts === 'string') throw mock.charts;
+    return mock.charts;
+  },
 };
 
 mockWindows('main');

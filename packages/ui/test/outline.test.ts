@@ -37,8 +37,9 @@ test('what belongs together stands together', () => {
 
 test('a system changes as a whole, and its first check has the symbol', () => {
   const [tpm] = outline(entries)[0]!.blocks;
-  const changed = changeSystem(entries, tpm!, { group: 'Test', system: 'TPM', symbol: 'car' });
+  const changed = changeSystem(entries, tpm!, { group: 'Test', system: 'TPM', symbol: 'car', dashboard: 'https://g.example.com/d/tpm' });
   expect(ids(outline(changed)[0]!.blocks[0]!.entries)).toBe('ade');
   expect(changed.map((it) => it.symbol)).toEqual(['car', undefined, undefined, undefined, undefined]);
+  expect(changed.filter((it) => it.dashboard)).toHaveLength(1);
   expect(changed[1]).toBe(entries[1]);
 });

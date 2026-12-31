@@ -61,6 +61,8 @@ export interface EntryStatus {
   readonly outcome: Outcome | null;
   readonly link: string | null;
   readonly hasLog: boolean;
+  /** Whether there are charts to show. */
+  readonly hasDashboard: boolean;
   /** Something in a log that stays until the user has seen it. */
   readonly confirmable: boolean;
   /** Turned off on purpose, so that "ok" does not mean that it runs. */
@@ -154,6 +156,8 @@ export interface Entry {
   readonly paused: boolean;
   readonly interval?: number;
   readonly link: string;
+  /** The address of a Grafana dashboard. NuskuBoard shows its charts for the system. */
+  readonly dashboard?: string;
   readonly log?: Log;
   readonly check: Check;
 }

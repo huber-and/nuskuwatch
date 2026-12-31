@@ -24,6 +24,7 @@ use std::path::Path;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+use crate::dashboard;
 use crate::lang::t;
 
 const VERSION: u32 = 1;
@@ -114,6 +115,9 @@ pub struct Entry {
     /// Opened with a click on the entry, unless the check has an address of its own.
     #[serde(default)]
     pub link: String,
+    /// The address of a Grafana dashboard. NuskuBoard shows its charts for the system.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dashboard: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<Log>,
     pub check: Check,
@@ -368,6 +372,9 @@ impl Entry {
         }
         if !self.link.is_empty() {
             web_address(&self.link)?;
+        }
+        if !self.dashboard.is_empty() {
+            dashboard::address(&self.dashboard, instances)?;
         }
         match &self.check {
             Check::Http(http) => {

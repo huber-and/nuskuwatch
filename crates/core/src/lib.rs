@@ -18,6 +18,7 @@
 
 pub mod checks;
 pub mod config;
+pub mod dashboard;
 pub mod kubectl;
 pub mod lang;
 pub mod monitor;

@@ -95,8 +95,13 @@ const OF_KIND: Readonly<Record<Kind, string>> = {
 /** A name that is not known, such as from a newer version, counts as none. */
 export function picture(symbol: string | undefined, kind: Kind): HTMLElement {
   const known = symbol && Object.hasOwn(SYMBOLS, symbol) ? symbol : OF_KIND[kind];
+  return icon(SYMBOLS[known]!.svg);
+}
+
+/** Only for the files of `@tabler/icons`. What it means has to be said elsewhere. */
+export function icon(svg: string): HTMLElement {
   const node = element('span', 'picture');
-  node.innerHTML = SYMBOLS[known]!.svg.replace(/>\s+</g, '><').trim();
+  node.innerHTML = svg.replace(/>\s+</g, '><').trim();
   node.firstElementChild!.setAttribute('aria-hidden', 'true');
   return node;
 }

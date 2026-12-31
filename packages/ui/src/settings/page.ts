@@ -22,7 +22,7 @@ import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
 import { picture, symbolChoice } from '../ui/symbol';
 import { KIND_LABELS, newCheck, summary } from './checks';
-import { editEntry, secretOptions } from './entry-dialog';
+import { dashboardField, editEntry, secretOptions } from './entry-dialog';
 import { changeSystem, flat, moved, outline, systemKey, type Block, type Section } from './outline';
 
 /** What the settings of both apps have in common: the tabs, the entries and the Grafana instances. */
@@ -287,9 +287,10 @@ function editSystem(block: Block): Promise<boolean> {
   fields.text('system', 'Name', system, { required: true });
   fields.text('group', t('Gruppe', 'Group'), chosen.group, { placeholder: t('z. B. Prod', 'e.g. Prod') });
   fields.suggest('group', groupNames());
+  dashboardField(fields, entries.find((entry) => entry.dashboard)?.dashboard);
   const symbol = symbolChoice(chosen.symbol, chosen.check.type);
   return formDialog('System', [fields.node, symbol.node], async () => {
-    const change = { group: fields.value('group'), system: fields.value('system'), symbol: symbol.value() };
+    const change = { group: fields.value('group'), system: fields.value('system'), symbol: symbol.value(), dashboard: fields.value('dashboard') };
     if (opened.has(key)) opened.add(systemKey(change.group, change.system));
     await save({ entries: changeSystem(view.config.entries, block, change) });
   });
