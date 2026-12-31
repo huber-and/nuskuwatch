@@ -100,8 +100,11 @@ Problems are large and on top, everything else is a tile below.
 - If nothing answers at all, the dashboard says that the connection is missing and keeps showing what it knew.
 
 It is not in the App Store and not in the releases. To install it, you need a Mac with Xcode, an Apple developer account,
-CocoaPods, and the iPad on a cable with developer mode on. Xcode has to be the active developer directory
-(`sudo xcode-select -s /Applications/Xcode.app`):
+and CocoaPods. Xcode has to be the active developer directory (`sudo xcode-select -s /Applications/Xcode.app`).
+
+1. Connect the iPad with a cable, turn on *Settings › Privacy & Security › Developer Mode*, and pair it in *Device Hub* of Xcode.
+2. Register the iPad in your developer account. Running any app on it from Xcode does that.
+3. Build and install:
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -109,7 +112,11 @@ cd apps/ipad
 export APPLE_DEVELOPMENT_TEAM=<your team ID>
 npm run tauri ios init
 npm run tauri ios build -- --export-method debugging
+xcrun devicectl list devices
+xcrun devicectl device install app --device <identifier> src-tauri/gen/apple/build/arm64/NuskuBoard.ipa
 ```
+
+The app runs for as long as its provisioning profile is valid, which is a year. After that, build and install it again.
 
 ## Development
 
