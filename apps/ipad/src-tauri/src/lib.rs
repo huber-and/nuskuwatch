@@ -71,6 +71,12 @@ fn check_now(monitor: tauri::State<Monitoring>, id: Option<String>) {
     monitor.check_now(id.as_deref());
 }
 
+#[tauri::command]
+fn confirm(app: AppHandle, monitor: tauri::State<Monitoring>, id: String) {
+    monitor.confirm(&id);
+    publish(&app);
+}
+
 #[tauri::command(async)]
 fn load_config(app: AppHandle, monitor: tauri::State<Monitoring>) -> ConfigView {
     session::view(&monitor, &app.state::<Paths>().config)
@@ -151,6 +157,7 @@ pub fn run() {
             language,
             status,
             check_now,
+            confirm,
             load_config,
             reload_config,
             save_config,

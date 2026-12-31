@@ -145,6 +145,19 @@ impl Track {
         }
     }
 
+    /// The user has seen it. That is no recovery to tell about.
+    pub fn confirm(&mut self, message: &str, now: i64) {
+        self.state = State::Ok;
+        self.since = now;
+        self.failures = 0;
+        self.announced = false;
+        let link = self.last.take().and_then(|it| it.link);
+        self.last = Some(Outcome {
+            link,
+            ..Outcome::new(State::Ok, message)
+        });
+    }
+
     /// `threshold` failures in a row make an entry `Down`. It counts as down since the first of them.
     pub fn apply(&mut self, outcome: Outcome, now: i64, threshold: u32) -> Option<Notice> {
         self.checked = Some(now);

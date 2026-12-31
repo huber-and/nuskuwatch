@@ -41,12 +41,12 @@ beforeEach(() => void online(true));
 
 test('problems become cards, the worst first, and everything else tiles', async () => {
   const mock = await open('dashboard');
-  expect(text('h1')).toBe('2 von 25 auffällig');
-  expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung']);
-  expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst', 'Erreichbar', 'Log']);
+  expect(text('h1')).toBe('3 von 25 auffällig');
+  expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung', 'Gateway']);
+  expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst', 'Erreichbar', 'Log', 'Timeout beim Lesen der Datenbank']);
   expect(text('.cards .warning .message')).toMatch(/^Zertifikat · Noch 12 Tage gültig/);
   // Those of the first group, without the two above.
-  expect(document.querySelectorAll('.tiles article')).toHaveLength(7);
+  expect(document.querySelectorAll('.tiles article')).toHaveLength(6);
   expect(text('.tiles article')).toBe('KonsoleErreichbar59 msLog0 Zeilen in 5 min');
   expect(mock.calls).toContainEqual(['keep_awake', { on: true }]);
   await mock.show({ overall: 'ok', entries: mock.status.entries.filter((it) => it.state === 'ok') });
@@ -74,7 +74,7 @@ test('the groups take turns, in the order of the settings', async () => {
     // The problems stay, whatever group is shown.
     vi.advanceTimersByTime(20_000);
     expect(current()).toBe('Test');
-    expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung']);
+    expect(names('.cards .line')).toEqual(['Alarme', 'Anmeldung', 'Gateway']);
     button('⏸').click();
     vi.advanceTimersByTime(600_000);
     expect(current()).toBe('Test');
@@ -91,6 +91,12 @@ test('the groups take turns, in the order of the settings', async () => {
   expect(document.querySelector('.groups')).toBeNull();
 });
 
+test('what a log said stays until it is confirmed', async () => {
+  const mock = await open('dashboard');
+  button('Gesehen').click();
+  await vi.waitFor(() => expect(mock.calls).toContainEqual(['confirm', { id: 'Prod/Gateway/Log' }]));
+});
+
 test('a lost connection is one message and leaves what was known', async () => {
   const mock = await open('dashboard');
   online(false);
@@ -99,7 +105,7 @@ test('a lost connection is one message and leaves what was known', async () => {
   await mock.show({ overall: 'unknown', entries: mock.status.entries.map((it) => ({ ...it, state: 'unknown' })) });
   expect(document.body.classList.contains('lost')).toBe(true);
   expect(document.querySelector('.cards')).toBeNull();
-  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(19);
+  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(17);
   online(true);
   await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: 'ok' })) });
   expect(document.body.classList.contains('lost')).toBe(false);

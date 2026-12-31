@@ -50,6 +50,8 @@ pub struct Settings {
     pub notifications: bool,
     /// Seconds until the dashboard shows the next group. 0: it stays.
     pub rotate: u64,
+    /// Minutes for which something found in a log stays, though newer lines are fine. 0: until it is confirmed.
+    pub hold: u64,
     /// Whether to look for new versions by itself.
     pub update_check: UpdateCheck,
     /// Empty: found by itself. The same goes for the next two.
@@ -75,6 +77,7 @@ impl Default for Settings {
             failures: 2,
             notifications: true,
             rotate: 20,
+            hold: 60,
             update_check: UpdateCheck::Ask,
             kubectl: String::new(),
             kubeconfig: String::new(),

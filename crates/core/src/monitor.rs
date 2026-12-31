@@ -37,8 +37,6 @@ const RECHECK: i64 = 10_000;
 const SLEPT: i64 = 20_000;
 /// Until the network is back after that.
 const WAKE_UP: i64 = 5_000;
-/// How long to show what a log said while nobody was looking.
-const SHOW_MISSED: i64 = 60 * 60_000;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -105,8 +103,10 @@ struct Job {
 #[derive(Clone, Debug, Default)]
 struct Reading {
     to: i64,
-    /// Found in the time that had been missed, and until when to show it.
-    missed: Option<(Outcome, i64)>,
+    /// The last thing that was wrong, and when it was seen. The log moves on, but somebody should look at it.
+    found: Option<(Outcome, i64)>,
+    /// The user has seen everything up to here.
+    confirmed: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -136,6 +136,8 @@ pub struct EntryStatus {
     outcome: Option<Outcome>,
     link: Option<String>,
     has_log: bool,
+    /// Something in a log that stays until the user has seen it.
+    confirmable: bool,
     /// Turned off on purpose, so that "ok" does not mean that it runs.
     off: bool,
 }
@@ -218,11 +220,6 @@ impl Monitor {
     pub fn check_now(&self, id: Option<&str>) {
         self.secrets.forget_refusals();
         let mut inner = self.inner.lock().unwrap();
-        for (entry, reading) in &mut inner.logs {
-            if id.is_none_or(|id| entry == id) {
-                reading.missed = None;
-            }
-        }
         let keys: BTreeSet<String> = inner
             .config
             .entries
@@ -236,6 +233,33 @@ impl Monitor {
             source.blocked = false;
             source.again = source.run.is_some();
         }
+        drop(inner);
+        self.wake.notify_one();
+    }
+
+    /// The user has seen what a log said. Only newer lines count from here on.
+    pub fn confirm(&self, id: &str) {
+        self.confirm_at(id, now());
+    }
+
+    fn confirm_at(&self, id: &str, now: i64) {
+        let mut inner = self.inner.lock().unwrap();
+        let entry = inner.config.entries.iter().find(|it| it.id == id);
+        let Some(key) = entry.map(source_of) else {
+            return;
+        };
+        let Some(reading) = inner.logs.get_mut(id) else {
+            return;
+        };
+        reading.found = None;
+        reading.confirmed = Some(now);
+        if let Some(track) = inner.tracks.get_mut(id) {
+            track.confirm(t("Bestätigt", "Confirmed"), now);
+        }
+        // A check that is under way still counts the old lines.
+        let source = inner.sources.entry(key).or_default();
+        source.run = None;
+        source.due = 0;
         drop(inner);
         self.wake.notify_one();
     }
@@ -465,9 +489,9 @@ impl Monitor {
             }
             Check::Loki(loki) => match self.grafana(&loki.instance, context).await {
                 Ok((instance, token)) => {
-                    let since = self.read_to(&first.id);
+                    let (since, confirmed) = self.read_to(&first.id);
                     let token = token.as_deref();
-                    let outcome = loki::check(loki, instance, token, since, now()).await;
+                    let outcome = loki::check(loki, instance, token, since, confirmed, now()).await;
                     (vec![outcome], Access::Open)
                 }
                 Err(error) => (failed(error), Access::Open),
@@ -505,8 +529,11 @@ impl Monitor {
         }
     }
 
-    fn read_to(&self, id: &str) -> Option<i64> {
-        self.inner.lock().unwrap().logs.get(id).map(|it| it.to)
+    /// How far a log was read, and up to where the user has confirmed it.
+    fn read_to(&self, id: &str) -> (Option<i64>, Option<i64>) {
+        let inner = self.inner.lock().unwrap();
+        let reading = inner.logs.get(id);
+        (reading.map(|it| it.to), reading.and_then(|it| it.confirmed))
     }
 
     /// An instance with its token.
@@ -541,6 +568,10 @@ impl Monitor {
         }
         let threshold = inner.config.settings.failures;
         let general = inner.config.settings.interval;
+        let hold = match inner.config.settings.hold {
+            0 => i64::MAX,
+            minutes => i64::try_from(minutes.saturating_mul(60_000)).unwrap_or(i64::MAX),
+        };
         let mut unconfirmed = false;
         let mut interval = u64::MAX;
         for (entry, outcome) in job.entries.into_iter().zip(outcomes) {
@@ -551,7 +582,7 @@ impl Monitor {
                     .logs
                     .entry(entry.id.clone())
                     .or_default()
-                    .read(to, outcome, now),
+                    .read(to, outcome, now, hold),
                 None => outcome,
             };
             let message = outcome.message.clone();
@@ -589,14 +620,28 @@ impl Monitor {
 }
 
 impl Reading {
-    /// What was missed stays for a while, unless there is something new.
-    fn read(&mut self, to: i64, outcome: Outcome, now: i64) -> Outcome {
+    /// What was wrong stays for `hold`, unless there is something new that is at least as bad.
+    fn read(&mut self, to: i64, outcome: Outcome, now: i64, hold: i64) -> Outcome {
         self.to = to;
-        if outcome.at.is_some() {
-            self.missed = Some((outcome.clone(), now + SHOW_MISSED));
+        let held = self
+            .found
+            .take()
+            .filter(|(_, seen)| now.saturating_sub(*seen) < hold);
+        let wrong = |state: State| matches!(state, State::Down | State::Warning);
+        if wrong(outcome.state)
+            && !held
+                .as_ref()
+                .is_some_and(|(it, _)| it.state == State::Down && outcome.state != State::Down)
+        {
+            let mut found = outcome.clone();
+            found.at = found.at.or(Some(to));
+            self.found = Some((found, now));
+            return outcome;
         }
-        match &self.missed {
-            Some((missed, until)) if outcome.state == State::Ok && now < *until => missed.clone(),
+        self.found = held;
+        match &self.found {
+            // Whether the log can be read at all is worth knowing too.
+            Some((found, _)) if outcome.state != State::Unknown => found.clone(),
             _ => outcome,
         }
     }
@@ -644,6 +689,11 @@ impl Inner {
             outcome,
             link: self.link_of(entry),
             has_log: entry.log.is_some() || only_workload,
+            confirmable: !entry.paused
+                && self
+                    .logs
+                    .get(&entry.id)
+                    .is_some_and(|it| it.found.is_some()),
             off: matches!(&entry.check, Check::Http(http) if http.off),
         }
     }
@@ -909,11 +959,14 @@ mod tests {
     }
 
     #[test]
-    fn shows_for_a_while_what_a_log_said_during_sleep() {
+    fn what_a_log_said_stays_until_it_is_confirmed_or_old() {
         let monitor = monitor(vec![ping("a")]);
+        let hold = 60 * 60_000;
         let read = |state: State, at: Option<i64>, now: i64| {
             let mut outcome = Outcome::new(state, "");
             (outcome.at, outcome.read_to) = (at, Some(now));
+            // As the check of a log says it.
+            outcome.certain = true;
             monitor.inner.lock().unwrap().sources.clear();
             monitor.inner.lock().unwrap().last_look = 0;
             let job = monitor.look(now).0.remove(0);
@@ -922,13 +975,51 @@ mod tests {
         };
         assert_eq!(read(State::Ok, None, 1_000), State::Ok);
         assert_eq!(read(State::Warning, Some(5_000), 10_000), State::Warning);
-        assert_eq!(monitor.read_to("a"), Some(10_000));
+        assert_eq!(monitor.read_to("a"), (Some(10_000), None));
         assert_eq!(read(State::Ok, None, 15_000), State::Warning);
-        // Looking on purpose means that it was seen.
+        // Another look does not mean that it was seen.
         monitor.check_now(Some("a"));
-        assert_eq!(read(State::Ok, None, 16_000), State::Ok);
-        assert_eq!(read(State::Warning, Some(17_000), 18_000), State::Warning);
-        assert_eq!(read(State::Ok, None, 18_000 + SHOW_MISSED), State::Ok);
+        assert_eq!(read(State::Ok, None, 16_000), State::Warning);
+        monitor.confirm_at("a", 16_500);
+        let status = monitor.status();
+        assert_eq!(status.overall, State::Ok);
+        assert!(!status.entries[0].confirmable);
+        assert_eq!(monitor.read_to("a"), (Some(16_000), Some(16_500)));
+        assert_eq!(read(State::Ok, None, 17_000), State::Ok);
+
+        assert_eq!(read(State::Down, None, 18_000), State::Down);
+        assert!(monitor.status().entries[0].confirmable);
+        // Something less bad does not hide it, and it says when it was.
+        assert_eq!(read(State::Warning, None, 19_000), State::Down);
+        assert_eq!(read(State::Ok, None, 20_000), State::Down);
+        let last = monitor.inner.lock().unwrap().tracks["a"].last.clone();
+        assert_eq!(last.unwrap().at, Some(18_000));
+        assert_eq!(read(State::Unknown, None, 21_000), State::Unknown);
+        assert_eq!(read(State::Ok, None, 22_000), State::Down);
+        assert_eq!(read(State::Ok, None, 18_000 + hold), State::Ok);
+
+        monitor.inner.lock().unwrap().config.settings.hold = 0;
+        assert_eq!(read(State::Down, None, 30_000_000), State::Down);
+        assert_eq!(read(State::Ok, None, 90_000_000_000), State::Down);
+    }
+
+    #[test]
+    fn a_check_under_way_does_not_bring_back_what_was_confirmed() {
+        let monitor = monitor(vec![ping("a")]);
+        let found = |now: i64| {
+            let mut outcome = Outcome::new(State::Warning, "");
+            outcome.read_to = Some(now);
+            vec![outcome]
+        };
+        let job = monitor.look(1_000).0.remove(0);
+        monitor.finish(job, found(1_000), Access::Open, 1_000);
+        monitor.check_now(None);
+        let job = monitor.look(2_000).0.remove(0);
+        monitor.confirm_at("a", 2_500);
+        monitor.finish(job, found(3_000), Access::Open, 3_000);
+        assert_eq!(monitor.status().overall, State::Ok);
+        // It is looked at again at once.
+        assert_eq!(monitor.look(3_500).0.len(), 1);
     }
 
     #[test]

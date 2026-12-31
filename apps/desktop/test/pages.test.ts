@@ -73,6 +73,14 @@ test('a system opens on a click and is checked as a whole', async () => {
   await vi.waitFor(() => expect(tpm().querySelector('.checks')).toBeNull());
 });
 
+test('what a log said can be confirmed', async () => {
+  const mock = await open('popover', (it) => {
+    it.status = { ...it.status, entries: it.status.entries.map((entry) => entry.id === 'login-log' ? { ...entry, state: 'warning', confirmable: true } : entry) };
+  });
+  button('✓').click();
+  await vi.waitFor(() => expect(called(mock, 'confirm')).toEqual([{ id: 'login-log' }]));
+});
+
 test('the popover follows the status and says why there is no log', async () => {
   const mock = await open('popover', (it) => (it.logProblem = 'NabuEdit not found'));
   await vi.waitFor(() => expect(button('Log').disabled).toBe(true));

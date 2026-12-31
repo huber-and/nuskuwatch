@@ -142,6 +142,11 @@ function row(entry: EntryStatus, inside = false): HTMLElement {
   line.append(symbol(inside ? { ...entry, symbol: '' } : entry, entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
   if (entry.hasLog) line.append(logButton(id, null));
+  if (entry.confirmable) {
+    const seen = button('✓', t('Gesehen: ausblenden, bis neue Zeilen kommen', 'Seen: hide until there are new lines'), () => call('confirm', { id }));
+    seen.setAttribute('aria-label', seen.title);
+    line.append(seen);
+  }
   const again = button('↻', t('Jetzt prüfen', 'Check now'), () => call('check_now', { id }));
   again.classList.toggle('busy', entry.checking);
   again.setAttribute('aria-label', again.title);

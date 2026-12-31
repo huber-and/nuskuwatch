@@ -70,7 +70,7 @@ export const on = listener<Events>();
 
 /** All command names, checked against `generate_handler!` in `src-tauri/src/main.rs` by a test. */
 export const BACKEND_COMMANDS = Object.keys({
-  language: 1, status: 1, check_now: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
+  language: 1, status: 1, check_now: 1, confirm: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
   try_entry: 1, open_link: 1, open_log: 1, log_problem: 1, kube_contexts: 1, kube_namespaces: 1, kube_workloads: 1,
   show_settings: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

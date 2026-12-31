@@ -161,6 +161,9 @@ function card(system: System): HTMLElement {
     message.append(words);
     if (system.several) words.append(symbol({ ...entry, symbol: '' }, entry.state), element('b', '', entry.name), ' · ');
     words.append(describe(entry));
+    if (entry.confirmable) {
+      message.append(button(t('Gesehen', 'Seen'), t(`„${entry.name}“ als gesehen bestätigen`, `Confirm "${entry.name}" as seen`), () => call('confirm', { id: entry.id })));
+    }
     node.append(message);
     const details = (entry.outcome?.details ?? []).filter((detail) => isProblem(detail.state));
     if (details.length) node.append(detailList(details));

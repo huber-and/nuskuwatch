@@ -27,7 +27,7 @@ const outcome = (state: Outcome['state'], message: string, latencyMs: number | n
 const detail = (name: string, state: Detail['state'], message: string, more: Partial<Detail> = {}): Detail => ({ name, state, message, link: null, workload: null, ...more });
 const entry = (id: string, group: string, kind: EntryStatus['kind'], result: Outcome | null, more: Partial<EntryStatus> = {}): EntryStatus => ({
   id, name: id, group, system: '', symbol: '', kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
-  unconfirmed: false, outcome: result, link: null, hasLog: false, off: false, ...more,
+  unconfirmed: false, outcome: result, link: null, hasLog: false, confirmable: false, off: false, ...more,
 });
 
 export const mock = {
@@ -61,7 +61,7 @@ export const mock = {
   } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, updateCheck: 'off', kubectl: '', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '', kubeconfig: '', nabuedit: '' },
     grafana: [{ id: 'g', name: 'Grafana', url: 'https://grafana.example.com' }],
     entries: [
       { id: 'a', name: 'Portal', group: 'Test', paused: false, link: '', check: { type: 'http', url: 'https://test.example.com', head: false, status: '', contains: '', jsonPath: 'status', jsonValue: 'UP', slowMs: 0, auth: 'bearer', user: '' } },
@@ -92,6 +92,7 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   language: () => mock.language,
   status: () => mock.status,
   check_now: () => undefined,
+  confirm: () => undefined,
   mute: ({ until }) => void mock.show({ mutedUntil: until }),
   load_config: () => ({ config: mock.config, path: '~/Library/Application Support/io.github.huber-and.nuskuwatch/config.json', problem: mock.problem, autostart: mock.autostart, secrets: mock.secrets }),
   reload_config: () => undefined,

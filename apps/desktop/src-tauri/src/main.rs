@@ -113,6 +113,12 @@ fn check_now(monitor: tauri::State<Monitoring>, id: Option<String>) {
 }
 
 #[tauri::command]
+fn confirm(app: AppHandle, monitor: tauri::State<Monitoring>, id: String) {
+    monitor.confirm(&id);
+    publish(&app);
+}
+
+#[tauri::command]
 fn mute(app: AppHandle, monitor: tauri::State<Monitoring>, until: Option<i64>) {
     monitor.mute(until);
     publish(&app);
@@ -350,6 +356,7 @@ fn main() {
             language,
             status,
             check_now,
+            confirm,
             mute,
             load_config,
             reload_config,

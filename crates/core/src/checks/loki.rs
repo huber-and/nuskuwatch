@@ -37,6 +37,8 @@ const TIME: &str = "Time";
 const LINE: &str = "Line";
 /// The line, where Grafana 13 lists the columns.
 const BODY: &str = "___LOG_LINE_BODY___";
+/// What happened before is often the reason.
+const BEFORE: i64 = 55 * 60_000;
 /// How far to look back after a long sleep.
 const DAY: i64 = 24 * 60 * 60_000;
 
@@ -49,14 +51,16 @@ struct Source {
 }
 
 /// `since` is the end of the time that was looked at before. What came after it is made up for.
+/// Lines up to `confirmed` do not count any more.
 pub async fn check(
     loki: &Loki,
     instance: &Grafana,
     token: Option<&str>,
     since: Option<i64>,
+    confirmed: Option<i64>,
     now: i64,
 ) -> Outcome {
-    match count_and_judge(loki, instance, token, since, now).await {
+    match count_and_judge(loki, instance, token, since, confirmed, now).await {
         Ok(outcome) => outcome,
         Err(error) => Outcome::new(State::Unknown, error),
     }
@@ -67,6 +71,7 @@ async fn count_and_judge(
     instance: &Grafana,
     token: Option<&str>,
     since: Option<i64>,
+    confirmed: Option<i64>,
     now: i64,
 ) -> Result<Outcome, String> {
     let list = get(instance, token, "/api/datasources", &[]).await?;
@@ -77,6 +82,7 @@ async fn count_and_judge(
     let started = Instant::now();
     let usual = i64::from(minutes) * 60_000;
     let gap = since.map_or(usual, |since| (now - since).clamp(usual, DAY));
+    let gap = confirmed.map_or(gap, |confirmed| gap.min((now - confirmed).max(1_000)));
     let counting = |length: i64| {
         // On a line of its own, in case the query ends with a comment.
         let query = loki.query.trim();
@@ -114,19 +120,25 @@ async fn count_and_judge(
     // The threshold is the user's own. A second look would find the same lines.
     outcome.certain = true;
     outcome.read_to = Some(now);
-    outcome.link = explore(instance, &source.uid, loki, (now - end + length) / 60_000);
+    outcome.link = explore(instance, &source.uid, loki, end - length);
     if state != State::Ok {
         outcome.at = (end < now).then_some(end);
-        let params = [
-            ("query", loki.query.trim().into()),
-            ("start", nanoseconds(end - length)),
-            ("end", nanoseconds(end)),
-            ("limit", SHOWN.to_string()),
-            ("direction", "backward".into()),
-        ];
+        let params = |query: &str| {
+            [
+                ("query", query.into()),
+                ("start", nanoseconds(end - length)),
+                ("end", nanoseconds(end)),
+                ("limit", SHOWN.to_string()),
+                ("direction", "backward".into()),
+            ]
+        };
         let path = format!("{api}/query_range");
+        let mut lines = ask(instance, token, &path, &params(&formatted(loki))).await;
+        if lines.is_err() && !loki.format.trim().is_empty() {
+            // Better as they are than none.
+            lines = ask(instance, token, &path, &params(loki.query.trim())).await;
+        }
         // The count stands, even if the lines cannot be had.
-        let lines = ask(instance, token, &path, &params).await;
         outcome.details = lines
             .map(|answer| lines_in(&answer, state, outcome.link.as_deref()))
             .unwrap_or_default();
@@ -234,7 +246,9 @@ fn lines_in(answer: &[u8], state: State, link: Option<&str>) -> Vec<Detail> {
                 .as_str()
                 .and_then(|it| it.parse().ok())
                 .unwrap_or(0);
+            // A format can put a stack trace below.
             let line = value[1].as_str().unwrap_or_default().trim();
+            let line = line.lines().next().unwrap_or_default();
             lines.push((time, name, line));
         }
     }
@@ -249,15 +263,21 @@ fn lines_in(answer: &[u8], state: State, link: Option<&str>) -> Vec<Detail> {
     lines.into_iter().take(SHOWN).map(detail).collect()
 }
 
-/// The page of Grafana that shows the lines.
-fn explore(instance: &Grafana, uid: &str, loki: &Loki, minutes: i64) -> Option<String> {
-    let source = json!({ "type": "loki", "uid": uid });
+/// The query with what makes its lines easy to read.
+fn formatted(loki: &Loki) -> String {
     // On a line of its own, in case the query ends with a comment.
     let query = format!("{}\n{}", loki.query.trim(), loki.format.trim());
+    query.trim().into()
+}
+
+/// The page of Grafana that shows the lines.
+fn explore(instance: &Grafana, uid: &str, loki: &Loki, start: i64) -> Option<String> {
+    let source = json!({ "type": "loki", "uid": uid });
     let mut pane = json!({
         "datasource": uid,
-        "queries": [{ "refId": "A", "expr": query.trim(), "datasource": source }],
-        "range": { "from": format!("now-{}m", (minutes + 5).max(60)), "to": "now" },
+        "queries": [{ "refId": "A", "expr": formatted(loki), "datasource": source }],
+        // A fixed start: what was found may be looked at much later.
+        "range": { "from": (start - BEFORE).to_string(), "to": "now" },
     });
     if !loki.fields.is_empty() {
         // Grafana shows nothing but the columns named here, so the time and the line are among them.
@@ -318,7 +338,7 @@ mod tests {
     async fn counts_and_shows_the_newest_lines() {
         let answers = [SOURCES, COUNT, LINES].map(|body| ("200 OK", body.into()));
         let (url, requests) = serve(answers.into());
-        let outcome = check(&loki(1, 100), &instance(&url), Some("abc"), None, NOW).await;
+        let outcome = check(&loki(1, 100), &instance(&url), Some("abc"), None, None, NOW).await;
         assert_eq!(outcome.state, State::Warning);
         assert_eq!(outcome.message, "12 lines in 5 min");
         let shown: Vec<_> = outcome
@@ -351,7 +371,15 @@ mod tests {
         ] {
             let answers = [SOURCES, COUNT, LINES].map(|body| ("200 OK", body.into()));
             let (url, _requests) = serve(answers.into());
-            let outcome = check(&loki(warning, down), &instance(&url), Some("a"), None, NOW).await;
+            let outcome = check(
+                &loki(warning, down),
+                &instance(&url),
+                Some("a"),
+                None,
+                None,
+                NOW,
+            )
+            .await;
             assert_eq!(outcome.state, state);
         }
         let empty = br#"{"data":{"result":[]}}"#;
@@ -365,7 +393,7 @@ mod tests {
             ("200 OK", SOURCES.into()),
             ("400 X", "parse error at line 1\nmore".into()),
         ]);
-        let outcome = check(&loki(1, 0), &instance(&url), Some("a"), None, NOW).await;
+        let outcome = check(&loki(1, 0), &instance(&url), Some("a"), None, None, NOW).await;
         assert_eq!(outcome.state, State::Unknown);
         assert!(outcome.message.contains("parse error at line 1"));
     }
@@ -376,7 +404,7 @@ mod tests {
         let answers = [SOURCES, pieces, LINES].map(|body| ("200 OK", body.into()));
         let (url, requests) = serve(answers.into());
         let slept = Some(NOW - 22 * 60_000);
-        let outcome = check(&loki(5, 20), &instance(&url), Some("a"), slept, NOW).await;
+        let outcome = check(&loki(5, 20), &instance(&url), Some("a"), slept, None, NOW).await;
         assert_eq!(outcome.state, State::Down);
         assert_eq!(outcome.message, "30 lines in 5 min");
         assert_eq!(outcome.at, Some(1_799_999_400_000));
@@ -395,7 +423,7 @@ mod tests {
         let answers = [SOURCES, COUNT].map(|body| ("200 OK", body.into()));
         let (url, requests) = serve(answers.into());
         let since = Some(NOW - 302_000);
-        let outcome = check(&loki(100, 0), &instance(&url), Some("a"), since, NOW).await;
+        let outcome = check(&loki(100, 0), &instance(&url), Some("a"), since, None, NOW).await;
         assert_eq!((outcome.state, outcome.at), (State::Ok, None));
         // The page is there even if nothing is wrong.
         assert!(outcome.link.unwrap().contains("/explore?"));
@@ -403,10 +431,31 @@ mod tests {
         assert!(requests.recv().unwrap().contains("302s"));
     }
 
+    #[tokio::test]
+    async fn confirmed_lines_do_not_count_again() {
+        for (confirmed, length) in [(NOW - 40_000, "40s"), (NOW - 900_000, "300s")] {
+            let answers = [SOURCES, COUNT].map(|body| ("200 OK", body.into()));
+            let (url, requests) = serve(answers.into());
+            let since = Some(NOW - 60_000);
+            let loki = loki(100, 0);
+            check(
+                &loki,
+                &instance(&url),
+                Some("a"),
+                since,
+                Some(confirmed),
+                NOW,
+            )
+            .await;
+            requests.recv().unwrap();
+            assert!(requests.recv().unwrap().contains(length));
+        }
+    }
+
     #[test]
     fn the_link_carries_the_format() {
         let panes = |loki: &Loki| -> Value {
-            let link = explore(&instance("https://g.example.com/"), "l-1", loki, 5).unwrap();
+            let link = explore(&instance("https://g.example.com/"), "l-1", loki, NOW).unwrap();
             let link = Url::parse(&link).unwrap();
             let (_, panes) = link
                 .query_pairs()
@@ -437,16 +486,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_format_does_not_change_what_is_counted() {
-        let answers = [SOURCES, COUNT, LINES].map(|body| ("200 OK", body.into()));
+    async fn the_format_is_for_the_lines_and_not_for_the_count() {
+        let lines = r#"{"data":{"result":[{"stream":{},"values":[["1","Timeout\n at a.b.C"]]}]}}"#;
+        let answers = [SOURCES, COUNT, lines].map(|body| ("200 OK", body.into()));
         let (url, requests) = serve(answers.into());
         let mut loki = loki(1, 0);
         loki.format = "| logfmt".into();
-        let outcome = check(&loki, &instance(&url), Some("a"), None, NOW).await;
+        let outcome = check(&loki, &instance(&url), Some("a"), None, None, NOW).await;
         assert!(outcome.link.unwrap().contains("logfmt"));
-        for _ in 0..3 {
-            assert!(!requests.recv().unwrap().contains("logfmt"));
+        assert_eq!(outcome.details[0].message, "Timeout");
+        for with in [false, false, true] {
+            assert_eq!(requests.recv().unwrap().contains("logfmt"), with);
         }
+    }
+
+    #[tokio::test]
+    async fn a_format_that_loki_refuses_leaves_the_lines_as_they_are() {
+        let (url, _requests) = serve(vec![
+            ("200 OK", SOURCES.into()),
+            ("200 OK", COUNT.into()),
+            ("400 X", "parse error".into()),
+            ("200 OK", LINES.into()),
+        ]);
+        let mut loki = loki(1, 0);
+        loki.format = "| nonsense".into();
+        let outcome = check(&loki, &instance(&url), Some("a"), None, None, NOW).await;
+        assert_eq!(outcome.details[0].message, "newest");
     }
 
     #[test]

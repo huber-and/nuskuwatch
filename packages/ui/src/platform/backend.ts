@@ -61,6 +61,8 @@ export interface EntryStatus {
   readonly outcome: Outcome | null;
   readonly link: string | null;
   readonly hasLog: boolean;
+  /** Something in a log that stays until the user has seen it. */
+  readonly confirmable: boolean;
   /** Turned off on purpose, so that "ok" does not mean that it runs. */
   readonly off: boolean;
 }
@@ -80,6 +82,8 @@ export interface Settings {
   notifications: boolean;
   /** Seconds until the dashboard shows the next group. 0: it stays. */
   rotate: number;
+  /** Minutes for which something found in a log stays, though newer lines are fine. 0: until it is confirmed. */
+  hold: number;
   updateCheck: 'ask' | 'on' | 'off';
   kubectl: string;
   kubeconfig: string;
@@ -182,6 +186,8 @@ export interface SharedBackend {
   status: [void, Status];
   /** Null stands for all. */
   check_now: [{ id: string | null }, void];
+  /** The user has seen what a log said. Only newer lines count from here on. */
+  confirm: [{ id: string }, void];
   load_config: [void, ConfigView];
   reload_config: [void, void];
   /** `secrets` holds only those that were entered. */

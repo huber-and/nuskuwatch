@@ -33,5 +33,5 @@ export const on = listener<SharedEvents>();
 
 /** All command names, checked against `generate_handler!` in `src-tauri/src/lib.rs` by a test. */
 export const BACKEND_COMMANDS = Object.keys({
-  language: 1, status: 1, check_now: 1, load_config: 1, reload_config: 1, save_config: 1, try_entry: 1, import_config: 1, keep_awake: 1,
+  language: 1, status: 1, check_now: 1, confirm: 1, load_config: 1, reload_config: 1, save_config: 1, try_entry: 1, import_config: 1, keep_awake: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

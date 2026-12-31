@@ -42,6 +42,9 @@ function generalPanel(): HTMLElement[] {
   fields.choice('language', t('Sprache', 'Language'), settings.language, { system: t('Wie das System', 'Like the system'), de: 'Deutsch', en: 'English' });
   fields.number('interval', t('Intervall in Sekunden', 'Interval in seconds'), settings.interval, 10, 86400);
   fields.number('failures', t('Fehlversuche bis zur Störung', 'Failures until something is down'), settings.failures, 1, 20);
+  fields.number('hold', t('Logfunde zeigen für Minuten', 'Show log findings for minutes'), settings.hold || undefined, 1, 10080, {
+    optional: true, placeholder: t('bis zur Bestätigung', 'until confirmed'),
+  });
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
   autostart = fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), startsAtLogin);
   if (supported) fields.tick('updates', t('Täglich nach neuen Versionen suchen', 'Look for new versions every day'), settings.updateCheck === 'on');
@@ -70,6 +73,7 @@ function generalPanel(): HTMLElement[] {
           notifications: fields.ticked('notifications'),
           // Only NuskuBoard shows it.
           rotate: view.config.settings.rotate,
+          hold: fields.numberOf('hold') ?? 0,
           updateCheck: updateCheck(),
           kubectl: fields.value('kubectl'),
           kubeconfig: fields.value('kubeconfig'),

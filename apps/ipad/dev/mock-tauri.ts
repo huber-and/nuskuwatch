@@ -30,7 +30,7 @@ const symbols: Readonly<Record<string, string>> = {
 
 export function entry(name: string, group: string, state: State, message: string, latencyMs: number | null = null, details: Detail[] = []): EntryStatus {
   const outcome: Outcome = { state, message, latencyMs, at: null, details };
-  return { id: `${group}/${name}`, name, group, system: '', symbol: symbols[name] ?? '', kind: name === 'Alarme' ? 'grafana' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false, off: false };
+  return { id: `${group}/${name}`, name, group, system: '', symbol: symbols[name] ?? '', kind: name === 'Alarme' ? 'grafana' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false, confirmable: false, off: false };
 }
 
 const alert = (name: string, state: State): Detail => ({ name, state, message: 'ausgelöst', link: null, workload: null });
@@ -48,7 +48,7 @@ const entries = [
   ...system('Werkstatt', 'Prod', [web(66), log, ['Gateway-Log', 'loki', 'ok', '0 Zeilen in 5 min']]),
   ...system('Berichte', 'Prod', [web(94), ['Zertifikat', 'tls', 'ok', 'Noch 62 Tage gültig', 30]]),
   ...system('MQTT', 'Prod', [['Port', 'tcp', 'ok', 'Port offen', 24], log]),
-  ...system('Gateway', 'Prod', [log]),
+  ...system('Gateway', 'Prod', [['Log', 'loki', 'warning', '7 Zeilen in 5 min']]).map((it) => ({ ...it, confirmable: true, outcome: { ...it.outcome!, at: Date.now() - 20 * 60_000, details: [alert('Timeout beim Lesen der Datenbank', 'warning')] } })),
   entry('Alarme', 'Prod', 'down', '2 von 48 Regeln ausgelöst', null, [alert('Speicher fast voll', 'down'), alert('Warteschlange wächst', 'warning')]),
   entry('Kundenverwaltung', 'Prod', 'ok', 'HTTP 200', 52),
   entry('Hilfe', 'Prod', 'ok', 'HTTP 200', 87),
@@ -69,7 +69,7 @@ export const mock = {
   status: { overall: 'down', mutedUntil: null, problem: null, entries } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
     grafana: [],
     entries: [
       { id: 'a', name: 'Erreichbar', group: 'Prod', system: 'Anmeldung', symbol: 'key', paused: false, link: '', check: { type: 'tcp', host: 'login.example.com', port: 443 } },
@@ -89,6 +89,7 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   language: () => mock.language,
   status: () => mock.status,
   check_now: () => undefined,
+  confirm: () => undefined,
   load_config: () => ({ config: mock.config, path: 'config.json', problem: null, secrets: mock.secrets }),
   reload_config: () => undefined,
   save_config: ({ config }) => {
