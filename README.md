@@ -95,6 +95,9 @@ Problems are large and on top, everything else is a tile below.
 
 Each entry has a symbol in the colour of its state. It follows the kind of check until you choose one in the entry.
 
+Each group, such as Prod or Test, has a tab. They take turns every 20 seconds; the settings change that. A tap on a tab
+keeps it for a minute, ⏸ for good. Problems of all groups stay on top.
+
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
 - Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
 - *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no

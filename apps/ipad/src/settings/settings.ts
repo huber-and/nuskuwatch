@@ -75,6 +75,7 @@ function generalPanel(): HTMLElement[] {
   fields.choice('language', t('Sprache', 'Language'), settings.language, { system: t('Wie das System', 'Like the system'), de: 'Deutsch', en: 'English' });
   fields.number('interval', t('Intervall in Sekunden', 'Interval in seconds'), settings.interval, 10, 86400);
   fields.number('failures', t('Fehlversuche bis zur Störung', 'Failures until something is down'), settings.failures, 1, 20);
+  fields.number('rotate', t('Gruppe wechseln nach Sekunden', 'Next group after seconds'), settings.rotate || undefined, 5, 3600, { optional: true, placeholder: t('nie', 'never') });
   const form = element('form');
   const bar = element('div', 'bar');
   bar.append(element('button', 'primary', t('Sichern', 'Save')));
@@ -82,7 +83,7 @@ function generalPanel(): HTMLElement[] {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void run(async () => {
-      await save({ settings: { ...settings, language: fields.value('language'), interval: fields.numberOf('interval')!, failures: fields.numberOf('failures')! } });
+      await save({ settings: { ...settings, language: fields.value('language'), interval: fields.numberOf('interval')!, failures: fields.numberOf('failures')!, rotate: fields.numberOf('rotate') ?? 0 } });
       if ((await call('language')) !== locale()) location.reload();
     });
   });

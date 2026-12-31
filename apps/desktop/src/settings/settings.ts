@@ -68,6 +68,8 @@ function generalPanel(): HTMLElement[] {
           interval: fields.numberOf('interval')!,
           failures: fields.numberOf('failures')!,
           notifications: fields.ticked('notifications'),
+          // Only NuskuBoard shows it.
+          rotate: view.config.settings.rotate,
           updateCheck: updateCheck(),
           kubectl: fields.value('kubectl'),
           kubeconfig: fields.value('kubeconfig'),

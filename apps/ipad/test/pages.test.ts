@@ -41,15 +41,53 @@ beforeEach(() => void online(true));
 
 test('problems become cards, the worst first, and everything else tiles', async () => {
   const mock = await open('dashboard');
-  expect(text('h1')).toBe('2 von 28 auffällig');
+  expect(text('h1')).toBe('2 von 31 auffällig');
   expect(names('.cards .line')).toEqual(['Alarme', 'Zertifikat']);
   expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst']);
-  expect(document.querySelectorAll('.tiles article')).toHaveLength(26);
+  // Those of the first group, without the two above.
+  expect(document.querySelectorAll('.tiles article')).toHaveLength(19);
   expect(text('.tiles article')).toBe('Portal38 ms');
   expect(mock.calls).toContainEqual(['keep_awake', { on: true }]);
   await mock.show({ overall: 'ok', entries: mock.status.entries.filter((it) => it.state === 'ok') });
   expect(text('h1')).toBe('Alles in Ordnung');
   expect(document.querySelector('.cards')).toBeNull();
+});
+
+const current = () => text('.groups [aria-current]');
+
+test('the groups take turns, in the order of the settings', async () => {
+  const mock = await open('dashboard');
+  expect([...document.querySelectorAll('.groups .lamp')].map((it) => it.parentElement!.textContent)).toEqual(['Prod', 'Test', 'Dev', 'Weitere']);
+  expect(current()).toBe('Prod');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    button('Test').click();
+    expect(current()).toBe('Test');
+    // Chosen by hand it stays longer.
+    vi.advanceTimersByTime(59_000);
+    expect(current()).toBe('Test');
+    vi.advanceTimersByTime(1000);
+    expect(current()).toBe('Dev');
+    vi.advanceTimersByTime(40_000);
+    expect(current()).toBe('Prod');
+    // The problems stay, whatever group is shown.
+    vi.advanceTimersByTime(20_000);
+    expect(current()).toBe('Test');
+    expect(names('.cards .line')).toEqual(['Alarme', 'Zertifikat']);
+    button('⏸').click();
+    vi.advanceTimersByTime(600_000);
+    expect(current()).toBe('Test');
+    button('▶').click();
+    vi.advanceTimersByTime(20_000);
+    expect(current()).toBe('Dev');
+  } finally {
+    vi.useRealTimers();
+  }
+  // A group that is gone leaves the first one.
+  await mock.show({ entries: mock.status.entries.filter((it) => it.group !== 'Dev') });
+  expect(current()).toBe('Prod');
+  await mock.show({ entries: mock.status.entries.filter((it) => it.group === 'Prod') });
+  expect(document.querySelector('.groups')).toBeNull();
 });
 
 test('a lost connection is one message and leaves what was known', async () => {
@@ -60,7 +98,7 @@ test('a lost connection is one message and leaves what was known', async () => {
   await mock.show({ overall: 'unknown', entries: mock.status.entries.map((it) => ({ ...it, state: 'unknown' })) });
   expect(document.body.classList.contains('lost')).toBe(true);
   expect(document.querySelector('.cards')).toBeNull();
-  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(25);
+  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(19);
   online(true);
   await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: 'ok' })) });
   expect(document.body.classList.contains('lost')).toBe(false);
@@ -107,7 +145,9 @@ test('the settings offer only what an iPad can check, and keep what it does not 
   expect([...document.querySelector('select')!.options].map((it) => it.value)).toEqual(['http', 'tcp', 'tls', 'grafana', 'loki']);
   button('Allgemein').click();
   document.querySelector<HTMLInputElement>('[name="interval"]')!.value = '120';
+  document.querySelector<HTMLInputElement>('[name="rotate"]')!.value = '';
   button('Sichern').click();
   await vi.waitFor(() => expect(mock.config.settings.interval).toBe(120));
+  expect(mock.config.settings.rotate).toBe(0);
   expect(mock.config.settings.kubectl).toBe('/opt/kubectl');
 });

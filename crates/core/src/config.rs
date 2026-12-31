@@ -48,6 +48,8 @@ pub struct Settings {
     /// Failures in a row until an entry is down.
     pub failures: u32,
     pub notifications: bool,
+    /// Seconds until the dashboard shows the next group. 0: it stays.
+    pub rotate: u64,
     /// Whether to look for new versions by itself.
     pub update_check: UpdateCheck,
     /// Empty: found by itself. The same goes for the next two.
@@ -72,6 +74,7 @@ impl Default for Settings {
             interval: 60,
             failures: 2,
             notifications: true,
+            rotate: 20,
             update_check: UpdateCheck::Ask,
             kubectl: String::new(),
             kubeconfig: String::new(),

@@ -32,7 +32,6 @@ button, select, input:not([type='checkbox']), textarea { min-height: 40px; paddi
 .dashboard .words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dashboard time { margin-right: 8px; font-size: 32px; font-variant-numeric: tabular-nums; font-weight: 300; }
 .dashboard header button:last-child { padding: 0 9px; font-size: 24px; line-height: 1; }
-.dashboard h2 { margin-bottom: 5px; color: var(--muted); font-size: 14px; font-weight: 600; }
 .said { color: var(--muted); font-size: 13px; }
 .dashboard .empty { padding: 80px 60px; }
 
@@ -49,6 +48,12 @@ button, select, input:not([type='checkbox']), textarea { min-height: 40px; paddi
 .cards li { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; }
 .cards li .name { flex: 1; min-width: 0; }
 .cards li .said { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.groups { display: flex; gap: 8px; padding-top: 2px; }
+.groups button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 9px; min-height: 46px; font-size: 18px; font-weight: 600; }
+.groups button:last-child:not(:has(.lamp)) { flex: none; width: 56px; }
+.groups button[aria-current] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.groups .lamp { width: 18px; height: 18px; }
 
 .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
 .tiles article { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 10px; align-items: center; min-height: 54px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }

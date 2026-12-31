@@ -43,6 +43,7 @@ const entries = [
   ...['Fehler im Log', 'Gateway-Log', 'NATS-Log', 'APISIX-Log', 'Datenbank-Log', 'Mail-Log', 'Lager-Log', 'Import-Log'].map((name) => entry(name, 'Prod', 'ok', '0 Zeilen in 5 min')),
   ...['Portal', 'Anmeldung', 'MQTT', 'Fehler im Log', 'NATS-Log'].map((name) => entry(name, 'Test', 'ok', 'HTTP 200', 52)),
   entry('Alte Datenbank', 'Test', 'paused', ''),
+  ...['Anmeldung', 'Konsole', 'MQTT'].map((name) => entry(name, 'Dev', 'ok', 'HTTP 200', 44)),
   entry('Router', '', 'ok', 'Port offen', 2),
 ];
 
@@ -55,7 +56,7 @@ export const mock = {
   status: { overall: 'down', mutedUntil: null, problem: null, entries } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
     grafana: [], entries: [],
   } as Config,
   secrets: [] as string[],

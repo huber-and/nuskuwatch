@@ -17,7 +17,7 @@
  */
 
 import { t } from '@nuskuwatch/ui/core/i18n';
-import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title } from '@nuskuwatch/ui/core/states';
+import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title, worst } from '@nuskuwatch/ui/core/states';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
@@ -34,6 +34,14 @@ let lostAt: number | undefined;
 const ENOUGH = 3;
 /** More cards than these would push everything else off the screen. */
 const CARDS = 6;
+/** Someone who chose a group wants to read it, even if the next one is due. */
+const READING = 60;
+
+/** Seconds per group. 0: only by hand. */
+let rotate = 0;
+let playing = true;
+let current: string | undefined;
+let turn: ReturnType<typeof setTimeout> | undefined;
 
 /** Whether it is rather the iPad that is cut off than every single server. */
 function cutOff({ entries }: Status): boolean {
@@ -90,15 +98,57 @@ function body({ entries, problem }: Status, lost: boolean): HTMLElement[] {
   const cards = lost ? [] : grouped(entries).flatMap((group) => group.entries).filter((entry) => entry.state === 'down' || entry.state === 'warning').slice(0, CARDS);
   const problems = element('section', 'cards');
   problems.append(...cards.map(card));
-  const groups = grouped(entries.filter((entry) => !cards.includes(entry))).map((group) => {
+  const names = groupNames(entries);
+  if (current === undefined || !names.includes(current)) current = names[0]!;
+  const rest = entries.filter((entry) => entry.group === current && !cards.includes(entry));
+  const groups = grouped(rest).map((group) => {
     const section = element('section');
-    if (group.name) section.append(element('h2', '', group.name));
     const tiles = element('div', 'tiles');
     tiles.append(...group.entries.map(tile));
     section.append(tiles);
     return section;
   });
-  return [...(cards.length ? [problems] : []), ...groups];
+  if (!groups.length) groups.push(element('p', 'empty', t('Alle Einträge dieser Gruppe stehen oben.', 'All entries of this group are above.')));
+  return [...(cards.length ? [problems] : []), ...(names.length > 1 ? [tabs(entries, names, lost)] : []), ...groups];
+}
+
+/** In the order of the settings: a tab that moves is hard to find. */
+function groupNames(entries: readonly EntryStatus[]): string[] {
+  return [...new Set(entries.map((entry) => entry.group))];
+}
+
+function tabs(entries: readonly EntryStatus[], names: readonly string[], lost: boolean): HTMLElement {
+  const bar = element('nav', 'groups');
+  for (const name of names) {
+    const tab = button('', name || t('Weitere', 'Others'), () => show(name, Math.max(rotate, READING)));
+    const state = lost ? 'unknown' : worst(entries.filter((entry) => entry.group === name).map((entry) => entry.state));
+    tab.append(lamp(state), name || t('Weitere', 'Others'));
+    if (name === current) tab.setAttribute('aria-current', 'true');
+    bar.append(tab);
+  }
+  if (rotate) {
+    bar.append(button(playing ? '⏸' : '▶', playing ? t('Wechsel anhalten', 'Stop changing groups') : t('Gruppen wechseln', 'Change groups'), () => {
+      playing = !playing;
+      schedule(rotate);
+      render();
+    }));
+  }
+  return bar;
+}
+
+function show(name: string, seconds: number): void {
+  current = name;
+  schedule(seconds);
+  render();
+}
+
+function schedule(seconds: number): void {
+  clearTimeout(turn);
+  if (!rotate || !playing) return;
+  turn = setTimeout(() => {
+    const names = groupNames(status.entries);
+    show(names[(names.indexOf(current ?? '') + 1) % names.length] ?? '', rotate);
+  }, seconds * 1000);
 }
 
 /** Something that is wrong, readable from afar. */
@@ -145,6 +195,8 @@ await on('status', (next) => {
   render();
 });
 status = await call('status');
+rotate = (await call('load_config')).config.settings.rotate;
+schedule(rotate);
 render();
 void call('keep_awake', { on: true });
 for (const event of ['online', 'offline']) window.addEventListener(event, () => {

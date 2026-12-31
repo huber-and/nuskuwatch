@@ -74,6 +74,8 @@ export interface Settings {
   interval: number;
   failures: number;
   notifications: boolean;
+  /** Seconds until the dashboard shows the next group. 0: it stays. */
+  rotate: number;
   updateCheck: 'ask' | 'on' | 'off';
   kubectl: string;
   kubeconfig: string;
