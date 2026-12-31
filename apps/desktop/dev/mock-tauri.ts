@@ -26,7 +26,7 @@ const minutes = (count: number) => Date.now() - count * 60_000;
 const outcome = (state: Outcome['state'], message: string, latencyMs: number | null = null, details: Detail[] = []): Outcome => ({ state, message, latencyMs, at: null, details });
 const detail = (name: string, state: Detail['state'], message: string, more: Partial<Detail> = {}): Detail => ({ name, state, message, link: null, workload: null, ...more });
 const entry = (id: string, group: string, kind: EntryStatus['kind'], result: Outcome | null, more: Partial<EntryStatus> = {}): EntryStatus => ({
-  id, name: id, group, kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
+  id, name: id, group, symbol: '', kind, state: result?.state ?? 'unknown', since: minutes(12), checked: minutes(0), checking: false,
   unconfirmed: false, outcome: result, link: null, hasLog: false, ...more,
 });
 
@@ -61,7 +61,7 @@ export const mock = {
     grafana: [{ id: 'g', name: 'Grafana', url: 'https://grafana.example.com' }],
     entries: [
       { id: 'a', name: 'Portal', group: 'Test', paused: false, link: '', check: { type: 'http', url: 'https://test.example.com', head: false, status: '', contains: '', jsonPath: 'status', jsonValue: 'UP', slowMs: 0, auth: 'bearer', user: '' } },
-      { id: 'b', name: 'Shop', group: 'Prod', paused: false, link: '', check: { type: 'workloads', context: 'prod', namespace: 'shop', names: ['deployment/web'] } },
+      { id: 'b', name: 'Shop', group: 'Prod', symbol: 'shopping-cart', paused: false, link: '', check: { type: 'workloads', context: 'prod', namespace: 'shop', names: ['deployment/web'] } },
     ],
   } as Config,
   updates: { supported: true, ask: false, current: '0.1.0', version: null, step: null, percent: null } as Updates,

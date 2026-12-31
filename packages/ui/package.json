@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tabler/icons": "3.65.0",
     "@tauri-apps/api": "2.13.0"
   }
 }

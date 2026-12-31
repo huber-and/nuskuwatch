@@ -124,6 +124,7 @@ pub struct EntryStatus {
     id: String,
     name: String,
     group: String,
+    symbol: String,
     kind: &'static str,
     state: State,
     since: i64,
@@ -621,6 +622,7 @@ impl Inner {
             id: entry.id.clone(),
             name: entry.name.clone(),
             group: entry.group.clone(),
+            symbol: entry.symbol.clone(),
             kind: match entry.check {
                 Check::Http(_) => "http",
                 Check::Tcp { .. } => "tcp",

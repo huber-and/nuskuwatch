@@ -47,6 +47,8 @@ export interface EntryStatus {
   readonly id: string;
   readonly name: string;
   readonly group: string;
+  /** Empty for that of the kind. */
+  readonly symbol: string;
   readonly kind: Kind;
   readonly state: State;
   readonly since: number;
@@ -130,6 +132,8 @@ export interface Entry {
   readonly id: string;
   readonly name: string;
   readonly group: string;
+  /** Without it, that of the kind. */
+  readonly symbol?: string;
   readonly paused: boolean;
   readonly interval?: number;
   readonly link: string;

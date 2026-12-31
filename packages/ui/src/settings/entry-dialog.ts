@@ -22,6 +22,7 @@ import { call, type Check, type Config, type Entry, type KubeTools } from '../pl
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
 import { lamp } from '../ui/lamp';
+import { symbolChoice } from '../ui/symbol';
 import { formatLabels, formatLog, KIND_LABELS, lines, parseLabels, parseLog } from './checks';
 
 /** The fields of one kind of check. */
@@ -39,6 +40,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
   general.text('group', t('Gruppe', 'Group'), entry.group, { placeholder: t('z. B. Prod', 'e.g. Prod') });
   general.suggest('group', [...new Set(config.entries.map((other) => other.group).filter(Boolean))]);
 
+  const symbol = symbolChoice(entry.symbol, entry.check.type);
   const form = checkForm(entry.check, config, hasSecret);
 
   const more = new Fields();
@@ -55,6 +57,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
   const read = (): Entry => {
     const interval = more.numberOf('interval');
     const log = parseLog(more.value('log'));
+    const chosen = symbol.value();
     return {
       id: entry.id,
       name: general.value('name'),
@@ -64,10 +67,11 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
       check: form.read(),
       ...(interval === undefined ? {} : { interval }),
       ...(log ? { log } : {}),
+      ...(chosen ? { symbol: chosen } : {}),
     };
   };
   const secret = () => form.secret?.() || undefined;
-  return formDialog(KIND_LABELS[entry.check.type], [general.node, ...form.nodes, details], () => save(read(), secret()), {
+  return formDialog(KIND_LABELS[entry.check.type], [general.node, ...form.nodes, symbol.node, details], () => save(read(), secret()), {
     text: t('Testen', 'Test'),
     run: async (show) => {
       show(element('p', '', t('Wird geprüft …', 'Checking …')));

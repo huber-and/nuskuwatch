@@ -93,6 +93,8 @@ agree, and only if its signature is valid. The app then starts again.
 A dashboard for an iPad on the wall, from iPadOS 17 on. It does the same checks **by itself** and needs no NuskuWatch on a computer.
 Problems are large and on top, everything else is a tile below.
 
+Each entry has a symbol in the colour of its state. It follows the kind of check until you choose one in the entry.
+
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
 - Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
 - *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no

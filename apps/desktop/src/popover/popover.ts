@@ -21,6 +21,7 @@ import { describe, grouped, isProblem, timeOfDay, title as titleOf } from '@nusk
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { symbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Updates } from '../platform/backend';
 import { installHint, installLabel, updateText } from '../ui/updates';
 
@@ -105,7 +106,7 @@ function row(entry: EntryStatus): HTMLElement {
   // A button only where a click does something.
   const name = entry.link ? button(entry.name, t(`${address(entry.link)} öffnen`, `Open ${address(entry.link)}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
   name.classList.add('name');
-  line.append(lamp(entry.state), name);
+  line.append(symbol(entry, entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
   if (entry.hasLog) line.append(logButton(id, null));
   const again = button('↻', t('Jetzt prüfen', 'Check now'), () => call('check_now', { id }));

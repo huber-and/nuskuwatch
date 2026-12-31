@@ -67,6 +67,15 @@ button.sure { border-color: var(--down); color: var(--down); }
 .lamp.ok { color: var(--ok); }
 .lamp.warning { color: var(--warning); }
 .lamp.down { color: var(--down); }
+.picture { position: relative; display: inline-flex; flex: none; width: 18px; height: 18px; }
+.picture > svg:first-child { width: 100%; height: 100%; }
+.symbol { color: var(--muted); }
+.symbol.ok { color: var(--ok); }
+.symbol.warning { color: var(--warning); }
+.symbol.down { color: var(--down); }
+/* The state as a shape, cut out of the symbol. */
+.symbol > .lamp { position: absolute; right: -4px; bottom: -3px; width: 60%; height: 60%; background: var(--bg); border-radius: 50%; }
+.symbol > .lamp.down { border-radius: 2px; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .latency { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -94,6 +103,13 @@ button.sure { border-color: var(--down); color: var(--down); }
 .words span { color: var(--muted); font-size: 12px; }
 .version { align-items: center; padding-top: 12px; border-top: 1px solid var(--border); }
 .settings form > .bar { margin-top: 14px; }
+
+.symbols { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.symbols legend { margin-bottom: 5px; padding: 0; }
+.symbols label { position: relative; display: flex; gap: 6px; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; }
+.symbols label:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.symbols label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.symbols input[type='radio'] { position: absolute; inset: 0; width: 100%; min-height: 0; margin: 0; opacity: 0; }
 
 .fields { display: grid; gap: 9px; }
 .fields label { display: grid; grid-template-columns: 190px 1fr; gap: 2px 10px; align-items: center; }

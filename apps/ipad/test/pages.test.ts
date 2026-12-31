@@ -60,7 +60,7 @@ test('a lost connection is one message and leaves what was known', async () => {
   await mock.show({ overall: 'unknown', entries: mock.status.entries.map((it) => ({ ...it, state: 'unknown' })) });
   expect(document.body.classList.contains('lost')).toBe(true);
   expect(document.querySelector('.cards')).toBeNull();
-  expect(document.querySelectorAll('.tiles .ok.lamp')).toHaveLength(25);
+  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(25);
   online(true);
   await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: 'ok' })) });
   expect(document.body.classList.contains('lost')).toBe(false);

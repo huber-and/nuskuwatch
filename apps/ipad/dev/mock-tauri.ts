@@ -22,9 +22,15 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Backend, BackendCommand } from '../src/platform/backend';
 
+/** What the names in this example are about. */
+const symbols: Readonly<Record<string, string>> = {
+  Portal: 'layout-dashboard', Anmeldung: 'key', Kundenverwaltung: 'users', Konsole: 'terminal-2', Werkstatt: 'car', Lager: 'packages', Etiketten: 'printer', Hilfe: 'lifebuoy', Berichte: 'chart-line',
+  Zertifikat: 'certificate', MQTT: 'antenna', Alarme: 'bell', 'Alte Datenbank': 'database', Router: 'router', 'Gateway-Log': 'route', 'NATS-Log': 'arrows-exchange', 'Mail-Log': 'mail',
+};
+
 export function entry(name: string, group: string, state: State, message: string, latencyMs: number | null = null, details: Detail[] = []): EntryStatus {
   const outcome: Outcome = { state, message, latencyMs, at: null, details };
-  return { id: `${group}/${name}`, name, group, kind: 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false };
+  return { id: `${group}/${name}`, name, group, symbol: symbols[name] ?? '', kind: name.includes('Log') ? 'loki' : 'http', state, since: Date.now() - 12 * 60_000, checked: Date.now(), checking: false, unconfirmed: false, outcome, link: null, hasLog: false };
 }
 
 const alert = (name: string, state: State): Detail => ({ name, state, message: 'ausgelöst', link: null, workload: null });

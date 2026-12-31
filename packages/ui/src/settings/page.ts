@@ -20,6 +20,7 @@ import { t } from '../core/i18n';
 import { call, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
+import { picture } from '../ui/symbol';
 import { KIND_LABELS, newCheck, summary } from './checks';
 import { editEntry, secretOptions } from './entry-dialog';
 
@@ -185,6 +186,7 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
       button(t('Bearbeiten …', 'Edit …'), () => edit(entry)),
       removeButton(entry.name, () => save({ entries: entries.filter((it) => it !== entry) })),
     );
+    item.prepend(picture(entry.symbol, entry.check.type));
     item.classList.toggle('paused', entry.paused);
     list.append(item);
   });

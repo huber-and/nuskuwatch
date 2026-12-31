@@ -21,6 +21,7 @@ import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title } from '@n
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { symbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on } from '../platform/backend';
 
 const content = document.getElementById('content')!;
@@ -104,7 +105,7 @@ function body({ entries, problem }: Status, lost: boolean): HTMLElement[] {
 function card(entry: EntryStatus): HTMLElement {
   const node = element('article', entry.state);
   const head = element('div', 'line');
-  head.append(lamp(entry.state), element('strong', 'name', entry.name));
+  head.append(symbol(entry, entry.state), element('strong', 'name', entry.name));
   if (entry.group) head.append(element('span', 'group', entry.group));
   node.append(head, element('p', 'message', describe(entry)));
   const wrong = (entry.outcome?.details ?? []).filter((detail) => isProblem(detail.state));
@@ -126,7 +127,7 @@ function detailList(details: readonly Detail[]): HTMLElement {
 
 function tile(entry: EntryStatus): HTMLElement {
   const node = element('article', entry.state);
-  node.append(lamp(entry.state), element('span', 'name', entry.name));
+  node.append(symbol(entry, entry.state), element('span', 'name', entry.name));
   node.append(element('span', 'said', brief(entry)));
   return node;
 }

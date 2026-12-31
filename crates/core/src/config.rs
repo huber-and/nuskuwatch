@@ -94,6 +94,9 @@ pub struct Entry {
     pub name: String,
     #[serde(default)]
     pub group: String,
+    /// The name of a symbol. The page knows them and shows that of the check without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub symbol: String,
     #[serde(default)]
     pub paused: bool,
     /// Seconds. Without it, the general interval applies.
@@ -515,7 +518,10 @@ pub mod tests {
         let path = folder.join("config.json");
         assert_eq!(Config::load(&path).unwrap(), config(vec![]));
         let stored = config(vec![
-            entry("a", json!({ "type": "http", "url": "https://a/health" })),
+            Entry {
+                symbol: "key".into(),
+                ..entry("a", json!({ "type": "http", "url": "https://a/health" }))
+            },
             entry("b", json!({ "type": "tls", "host": "b", "port": 443 })),
             entry(
                 "c",
