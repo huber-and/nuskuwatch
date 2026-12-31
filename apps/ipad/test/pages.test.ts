@@ -1,0 +1,113 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+import { beforeEach, expect, test, vi } from 'vitest';
+
+type Mock = typeof import('../dev/mock-tauri').mock;
+
+/** Loads a page as its HTML file does, with the stand-in for the backend. */
+async function open(page: 'dashboard' | 'settings', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
+  vi.resetModules();
+  document.body.className = page;
+  document.body.innerHTML = '<main id="content"></main>';
+  const { mock } = await import('../dev/mock-tauri');
+  prepare(mock);
+  if (page === 'dashboard') await import('../src/dashboard/start');
+  else await import('../src/settings/start');
+  return mock;
+}
+
+const text = (selector = '#content') => document.querySelector(selector)?.textContent ?? '';
+const names = (selector: string) => [...document.querySelectorAll(`${selector} .name`)].map((it) => it.textContent);
+const button = (name: string) => [...document.querySelectorAll('button')].find((it) => it.textContent === name)!;
+const online = (value: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(value);
+
+beforeEach(() => void online(true));
+
+test('problems become cards, the worst first, and everything else tiles', async () => {
+  const mock = await open('dashboard');
+  expect(text('h1')).toBe('2 von 28 auffällig');
+  expect(names('.cards .line')).toEqual(['Alarme', 'Zertifikat']);
+  expect(names('.cards li')).toEqual(['Speicher fast voll', 'Warteschlange wächst']);
+  expect(document.querySelectorAll('.tiles article')).toHaveLength(26);
+  expect(text('.tiles article')).toBe('Portal38 ms');
+  expect(mock.calls).toContainEqual(['keep_awake', { on: true }]);
+  await mock.show({ overall: 'ok', entries: mock.status.entries.filter((it) => it.state === 'ok') });
+  expect(text('h1')).toBe('Alles in Ordnung');
+  expect(document.querySelector('.cards')).toBeNull();
+});
+
+test('a lost connection is one message and leaves what was known', async () => {
+  const mock = await open('dashboard');
+  online(false);
+  window.dispatchEvent(new Event('offline'));
+  expect(text('h1')).toBe('Keine Verbindung');
+  await mock.show({ overall: 'unknown', entries: mock.status.entries.map((it) => ({ ...it, state: 'unknown' })) });
+  expect(document.body.classList.contains('lost')).toBe(true);
+  expect(document.querySelector('.cards')).toBeNull();
+  expect(document.querySelectorAll('.tiles .ok.lamp')).toHaveLength(25);
+  online(true);
+  await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: 'ok' })) });
+  expect(document.body.classList.contains('lost')).toBe(false);
+});
+
+test('when no server at all answers, it is the connection', async () => {
+  const mock = await open('dashboard');
+  await mock.show({ entries: mock.status.entries.map((it) => ({ ...it, state: it.state === 'paused' ? it.state : 'down' })) });
+  expect(text('h1')).toBe('Keine Verbindung');
+  // One or two alone can really be down.
+  await mock.show({ entries: mock.status.entries.slice(0, 2) });
+  expect(text('h1')).toBe('2 von 2 auffällig');
+});
+
+test('nothing is a problem before the first look', async () => {
+  await open('dashboard', (mock) => {
+    mock.status = { ...mock.status, overall: 'unknown', entries: mock.status.entries.map((it) => ({ ...it, state: 'unknown', checked: null, outcome: null })) };
+  });
+  expect(text('h1')).toBe('Wird geprüft …');
+  expect(document.querySelector('.cards')).toBeNull();
+});
+
+test('an empty dashboard says what to do, in English too', async () => {
+  await open('dashboard', (mock) => {
+    mock.language = 'en';
+    mock.status = { ...mock.status, entries: [] };
+  });
+  expect(text()).toContain('load the configuration of NuskuWatch');
+});
+
+test('the settings load a configuration and name the missing token', async () => {
+  const mock = await open('settings');
+  const config = { ...mock.config, grafana: [{ id: 'g', name: 'Monitor', url: 'https://g.example.com' }] };
+  button('Konfiguration laden').click();
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { value: [{ text: async () => JSON.stringify(config) }] });
+  input.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(text('.import-result')).toContain('Monitor'));
+  expect(mock.config.grafana).toHaveLength(1);
+});
+
+test('the settings offer only what an iPad can check, and keep what it does not know', async () => {
+  const mock = await open('settings');
+  expect([...document.querySelector('select')!.options].map((it) => it.value)).toEqual(['http', 'tcp', 'tls', 'grafana', 'loki']);
+  button('Allgemein').click();
+  document.querySelector<HTMLInputElement>('[name="interval"]')!.value = '120';
+  button('Sichern').click();
+  await vi.waitFor(() => expect(mock.config.settings.interval).toBe(120));
+  expect(mock.config.settings.kubectl).toBe('/opt/kubectl');
+});

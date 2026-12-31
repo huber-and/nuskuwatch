@@ -2524,6 +2524,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuskuboard"
+version = "0.1.0"
+dependencies = [
+ "nuskuwatch-core",
+ "objc2",
+ "objc2-ui-kit",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "nuskuwatch"
 version = "0.1.0"
 dependencies = [

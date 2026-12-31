@@ -239,8 +239,12 @@ impl Config {
             }
             Err(error) => return Err(error.to_string()),
         };
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
         let value: serde_json::Value =
-            serde_json::from_str(&text).map_err(|error| error.to_string())?;
+            serde_json::from_str(text).map_err(|error| error.to_string())?;
         // First, because a newer file may hold what this version cannot read.
         let version = &value["version"];
         if version.as_u64() != Some(VERSION.into()) {

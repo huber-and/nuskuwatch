@@ -11,7 +11,7 @@ Only the latest version is supported. This is a project of a single maintainer w
 
 ## Threat Model
 
-NuskuWatch is a local app. It opens no port and has no server. What needs protection are the tokens and passwords of the user
+NuskuWatch is a local app, and so is NuskuBoard for the iPad. What follows goes for both. It opens no port and has no server. What needs protection are the tokens and passwords of the user
 and the clusters the user can reach.
 
 **Secrets.** Tokens and passwords are kept in the keychain of the system. They are never written to the configuration and never handed
@@ -20,6 +20,9 @@ in the file, it is not sent there.
 
 **Foreign content.** The pages show messages of servers, clusters and Grafana. None of it may run as code. The content security policy
 only allows scripts of the app itself.
+
+**Loading a configuration.** NuskuBoard takes over a `config.json` that the user chooses. It is checked like the stored one, and stored
+tokens only go to the server they were entered for, whatever the file says.
 
 **Processes.** `kubectl`, `ping` and NabuEdit are started directly, without a shell. Hosts, contexts and names are passed as
 single arguments. `kubectl` is only used to read. Any other use is a security issue.

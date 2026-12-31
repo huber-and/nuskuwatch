@@ -98,6 +98,22 @@ pub fn save(
     Ok(())
 }
 
+/// Takes over the configuration of another device, also instead of one that cannot be read. It brings no secrets.
+pub fn import(
+    monitor: &Monitor,
+    path: &Path,
+    text: &str,
+    apply: impl FnOnce(Config),
+) -> Result<(), String> {
+    let config = Config::parse(text)?;
+    if monitor.problem().is_some() {
+        config.save(path)?;
+        apply(config);
+        return Ok(());
+    }
+    save(monitor, path, config, &HashMap::new(), apply)
+}
+
 /// Tries an entry before it is stored. A stored secret is only used for the server it belongs to.
 pub async fn try_entry(
     monitor: Arc<Monitor>,
@@ -129,4 +145,57 @@ pub async fn try_entry(
         trial_monitor.without_programs()
     };
     Ok(trial_monitor.try_out(entry, trial).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = r#"{ "version": 1, "grafana": [{ "id": "g", "name": "G", "url": "https://g.example.com" }],
+        "entries": [{ "id": "a", "name": "A", "check": { "type": "tcp", "host": "a.example.com", "port": 1 } }] }"#;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("nuskuwatch-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_wrong_file_leaves_everything_as_it_is() {
+        let folder = folder("wrong");
+        let path = folder.join("config.json");
+        let monitor = Monitor::new(Ok(Config::default()), Secrets::new(true));
+        for text in ["no json", r#"{ "version": 2 }"#] {
+            assert!(import(&monitor, &path, text, |_| panic!("applied")).is_err());
+        }
+        assert!(!path.exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_replaces_the_configuration_and_a_broken_one() {
+        let folder = folder("import");
+        let path = folder.join("config.json");
+        for config in [Ok(Config::default()), Err("broken".to_string())] {
+            std::fs::write(&path, "{").unwrap();
+            let monitor = Monitor::new(config, Secrets::new(true));
+            import(&monitor, &path, FILE, |config| monitor.replace(config)).unwrap();
+            assert_eq!(monitor.config().entries.len(), 1);
+            assert_eq!(monitor.problem(), None);
+            assert_eq!(Config::load(&path).unwrap(), monitor.config());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_instance_that_stays_keeps_its_token() {
+        let folder = folder("token");
+        let path = folder.join("config.json");
+        let monitor = Monitor::new(Ok(Config::parse(FILE).unwrap()), Secrets::new(true));
+        let set = |server| monitor.secrets.set("grafana:g", server, Some("x"));
+        set("https://g.example.com").unwrap();
+        import(&monitor, &path, FILE, |config| monitor.replace(config)).unwrap();
+        assert_eq!(view(&monitor, &path).secrets, ["grafana:g"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

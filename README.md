@@ -88,6 +88,28 @@ agree, and only if its signature is valid. The app then starts again.
 - The configuration is `config.json` in the app's config folder. It holds no secrets and can be shared. If it is damaged, NuskuWatch says so and does not overwrite it.
 - There is no telemetry. The app only contacts what you enter, and GitHub if you let it look for new versions.
 
+## NuskuBoard for the iPad
+
+A dashboard for an iPad on the wall, from iPadOS 17 on. It does the same checks **by itself** and needs no NuskuWatch on a computer.
+Problems are large and on top, everything else is a tile below.
+
+- It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
+- Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
+- *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no
+  secrets, so the tokens have to be entered on the iPad once. They are kept in its keychain.
+- If nothing answers at all, the dashboard says that the connection is missing and keeps showing what it knew.
+
+It is not in the App Store and not in the releases. To install it, you need a Mac with Xcode, an Apple developer account,
+CocoaPods, and the iPad on a cable with developer mode on:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cd apps/ipad
+export APPLE_DEVELOPMENT_TEAM=<your team ID>
+npm run tauri ios init
+npm run tauri ios build -- --export-method debugging
+```
+
 ## Development
 
 Requires Node.js, Rust, and the [prerequisites of Tauri](https://tauri.app/start/prerequisites/).
@@ -96,14 +118,15 @@ Requires Node.js, Rust, and the [prerequisites of Tauri](https://tauri.app/start
 npm install
 npm run tauri dev     # the app
 npm run dev           # only the pages, in a browser with a stand-in for the backend
+npm run dev --workspace apps/ipad   # the same for the iPad
 npm test
-cargo test --manifest-path src-tauri/Cargo.toml   # after npm run build
+cargo test            # after npm run build
 npm run tauri build   # installers
 ```
 
-To release, set the version in `package.json` and `src-tauri/Cargo.toml`, renew both lock files, and push a tag such as `v0.1.0`.
+To release, set the version in `package.json` and `src-tauri/Cargo.toml` of `apps/desktop`, renew both lock files, and push a tag such as `v0.1.0`.
 GitHub Actions attaches the installers to a draft release. Publishing the draft offers it to the installed apps. Updates are signed: the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in `src-tauri/tauri.conf.json`. Without the same private key, installed
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in `apps/desktop/src-tauri/tauri.conf.json`. Without the same private key, installed
 apps accept no further updates. A build without a public key does not look for any.
 
 In a debug build, `NUSKUWATCH_TRIAL=<folder>` uses the `config.json` of that folder and keeps secrets in memory only.

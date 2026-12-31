@@ -1,0 +1,75 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+@import '@nuskuwatch/ui/styles.css';
+
+/* Read from afar and touched with a finger. */
+:root { font-size: 17px; -webkit-text-size-adjust: none; text-size-adjust: none; }
+body { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+button, select, input:not([type='checkbox']), textarea { min-height: 40px; padding: 6px 12px; font-size: 16px; }
+
+/* Dashboard */
+.dashboard #content { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 12px; }
+.dashboard header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; margin: 0 -16px; padding: 10px 16px; background: var(--chrome); border-bottom: 1px solid var(--border); }
+.dashboard header .lamp { width: 40px; height: 40px; }
+.dashboard h1 { font-size: 26px; line-height: 1.15; }
+.dashboard header p { color: var(--muted); font-size: 14px; }
+.dashboard .words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard time { margin-right: 8px; font-size: 32px; font-variant-numeric: tabular-nums; font-weight: 300; }
+.dashboard header button:last-child { padding: 0 9px; font-size: 24px; line-height: 1; }
+.dashboard h2 { margin-bottom: 5px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.said { color: var(--muted); font-size: 13px; }
+.dashboard .empty { padding: 80px 60px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; padding-top: 2px; }
+.cards article { min-width: 0; padding: 12px 14px; border: 2px solid var(--state); border-radius: 10px; background: color-mix(in srgb, var(--state) 12%, var(--bg)); }
+.cards .down { --state: var(--down); }
+.cards .warning { --state: var(--warning); }
+.cards .line { display: flex; align-items: center; gap: 9px; }
+.cards .line .lamp { width: 24px; height: 24px; }
+.cards strong { flex: 1; min-width: 0; font-size: 20px; }
+.cards .group { color: var(--muted); font-size: 14px; }
+.cards .message { display: -webkit-box; padding: 4px 0 0; overflow: hidden; color: inherit; font-size: 15px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.cards ul { margin-top: 6px; list-style: none; }
+.cards li { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; }
+.cards li .name { flex: 1; min-width: 0; }
+.cards li .said { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.tiles article { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 8px; align-items: center; min-height: 54px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.tiles .lamp { width: 18px; height: 18px; }
+.tiles .name { font-size: 15px; font-weight: 600; }
+.tiles .said { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tiles .down, .tiles .warning, .tiles .unknown { border-width: 2px; border-color: var(--muted); }
+.tiles .paused { opacity: 0.6; }
+.tiles .lamp.unknown { border: 0; }
+.lost section { filter: grayscale(1); opacity: 0.45; }
+
+/* Settings */
+body.settings { display: flex; flex-direction: column; height: 100vh; }
+.settings #content { flex: 1; min-height: 0; font-size: 16px; }
+.settings #content:has(nav) { grid-template-columns: 210px 1fr; }
+.settings nav button { min-height: 44px; }
+.back { flex: none; padding: 12px 16px; background: var(--chrome); border-bottom: 1px solid var(--border); color: var(--accent); font-size: 17px; text-decoration: none; }
+.settings small, .words span, .path { font-size: 14px; }
+.settings p { font-size: 16px; }
+.items li { min-height: 56px; }
+.fields { font-size: 16px; }
+.fields label { grid-template-columns: 240px 1fr; min-height: 40px; }
+.fields input[type='checkbox'] { width: 24px; height: 24px; }
+dialog { width: min(760px, calc(100vw - 48px)); }

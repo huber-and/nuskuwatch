@@ -1,0 +1,155 @@
+/*
+ * Copyright 2026 Andreas Huber
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author Andreas Huber
+ */
+
+import { t } from '@nuskuwatch/ui/core/i18n';
+import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title } from '@nuskuwatch/ui/core/states';
+import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
+import { element } from '@nuskuwatch/ui/ui/dom';
+import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { call, on } from '../platform/backend';
+
+const content = document.getElementById('content')!;
+let status: Status;
+/** What was known while there was a connection, and since when there is none. */
+let known: Status | undefined;
+let lostAt: number | undefined;
+
+/** Fewer say nothing about the connection. */
+const ENOUGH = 3;
+/** More cards than these would push everything else off the screen. */
+const CARDS = 6;
+
+/** Whether it is rather the iPad that is cut off than every single server. */
+function cutOff({ entries }: Status): boolean {
+  if (!navigator.onLine) return true;
+  const active = entries.filter((entry) => entry.state !== 'paused');
+  return active.length >= ENOUGH && active.every((entry) => entry.checked !== null && (entry.state === 'down' || entry.state === 'unknown'));
+}
+
+function button(text: string, label: string, action: () => unknown): HTMLButtonElement {
+  const node = element('button', '', text);
+  node.type = 'button';
+  node.setAttribute('aria-label', label);
+  node.addEventListener('click', () => void action());
+  return node;
+}
+
+function render(): void {
+  const lost = cutOff(status);
+  if (lost) {
+    lostAt ??= Date.now();
+  } else {
+    known = status;
+    lostAt = undefined;
+  }
+  const shown = lost ? known ?? status : status;
+  document.body.classList.toggle('lost', lost);
+  content.replaceChildren(header(shown, lost), ...body(shown, lost));
+}
+
+function header({ entries, overall }: Status, lost: boolean): HTMLElement {
+  const head = element('header');
+  const words = element('div', 'words');
+  const last = Math.max(0, ...entries.map((entry) => entry.checked ?? 0));
+  const waiting = entries.length > 0 && !last;
+  words.append(element('h1', '', lost ? t('Keine Verbindung', 'No connection') : waiting ? t('Wird geprüft …', 'Checking …') : entries.length ? title(entries) : 'NuskuBoard'));
+  if (lost) words.append(element('p', '', t(`Stand von ${timeOfDay(lostAt!)}`, `As of ${timeOfDay(lostAt!)}`)));
+  else if (last) words.append(element('p', '', t(`Zuletzt geprüft um ${timeOfDay(last)}`, `Last checked at ${timeOfDay(last)}`)));
+  const check = button(t('Prüfen', 'Check'), t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null }));
+  check.classList.toggle('busy', entries.some((entry) => entry.checking));
+  head.append(
+    lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), check,
+    button('⚙', t('Einstellungen', 'Settings'), () => location.assign('settings.html')),
+  );
+  return head;
+}
+
+function body({ entries, problem }: Status, lost: boolean): HTMLElement[] {
+  if (problem) return [element('p', 'empty', t('Die Konfiguration ist ungültig: ', 'The configuration is invalid: ') + problem)];
+  if (!entries.length) {
+    return [element('p', 'empty', t('Noch nichts zu überwachen. In den Einstellungen (⚙) lädst du die Konfiguration von NuskuWatch oder legst Einträge an.', 'Nothing to watch yet. In the settings (⚙) you can load the configuration of NuskuWatch or add entries.'))];
+  }
+  // What cannot be asked stays a tile: a missing token would otherwise fill the screen.
+  // Without a connection the problems would be about the iPad and not about the servers.
+  const cards = lost ? [] : grouped(entries).flatMap((group) => group.entries).filter((entry) => entry.state === 'down' || entry.state === 'warning').slice(0, CARDS);
+  const problems = element('section', 'cards');
+  problems.append(...cards.map(card));
+  const groups = grouped(entries.filter((entry) => !cards.includes(entry))).map((group) => {
+    const section = element('section');
+    if (group.name) section.append(element('h2', '', group.name));
+    const tiles = element('div', 'tiles');
+    tiles.append(...group.entries.map(tile));
+    section.append(tiles);
+    return section;
+  });
+  return [...(cards.length ? [problems] : []), ...groups];
+}
+
+/** Something that is wrong, readable from afar. */
+function card(entry: EntryStatus): HTMLElement {
+  const node = element('article', entry.state);
+  const head = element('div', 'line');
+  head.append(lamp(entry.state), element('strong', 'name', entry.name));
+  if (entry.group) head.append(element('span', 'group', entry.group));
+  node.append(head, element('p', 'message', describe(entry)));
+  const wrong = (entry.outcome?.details ?? []).filter((detail) => isProblem(detail.state));
+  if (wrong.length) node.append(detailList(wrong));
+  return node;
+}
+
+function detailList(details: readonly Detail[]): HTMLElement {
+  const list = element('ul');
+  const lines = details.slice(0, 4).map((detail) => {
+    const item = element('li');
+    item.append(lamp(detail.state), element('span', 'name', detail.name), element('span', 'said', detail.message));
+    return item;
+  });
+  list.append(...lines);
+  if (details.length > lines.length) list.append(element('li', '', t(`und ${details.length - lines.length} weitere`, `and ${details.length - lines.length} more`)));
+  return list;
+}
+
+function tile(entry: EntryStatus): HTMLElement {
+  const node = element('article', entry.state);
+  node.append(lamp(entry.state), element('span', 'name', entry.name));
+  node.append(element('span', 'said', brief(entry)));
+  return node;
+}
+
+/** The one thing worth knowing about an entry that needs no attention. */
+function brief({ state, kind, outcome }: EntryStatus): string {
+  if (state === 'paused') return STATE_LABELS.paused;
+  if (!outcome) return '…';
+  // How long a certificate lasts says more than how fast it was read.
+  return outcome.latencyMs === null || kind === 'tls' || isProblem(state) ? outcome.message : `${outcome.latencyMs} ms`;
+}
+
+await on('status', (next) => {
+  status = next;
+  render();
+});
+status = await call('status');
+render();
+void call('keep_awake', { on: true });
+for (const event of ['online', 'offline']) window.addEventListener(event, () => {
+  render();
+  // Sooner than the next regular look.
+  if (navigator.onLine) void call('check_now', { id: null });
+});
+// Keeps the clock and "for 5 min" current.
+setInterval(render, 10_000);
