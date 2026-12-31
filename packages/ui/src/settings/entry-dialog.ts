@@ -37,7 +37,7 @@ interface CheckForm {
 export function dashboardField(fields: Fields, dashboard = ''): void {
   fields.text('dashboard', t('Grafana-Dashboard', 'Grafana dashboard'), dashboard, {
     type: 'url', placeholder: 'https://…/d/…',
-    hint: t('Adresse aus dem Browser. NuskuBoard auf dem iPad zeigt die Diagramme beim Antippen.', 'The address from the browser. NuskuBoard on the iPad shows the charts on a tap.'),
+    hint: t('Adresse aus dem Browser. Die Diagramme lassen sich dann bei diesem System öffnen.', 'The address from the browser. The charts can then be opened at this system.'),
   });
 }
 

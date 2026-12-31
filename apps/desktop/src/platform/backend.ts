@@ -48,6 +48,10 @@ export interface Backend extends SharedBackend, KubeBackend {
   open_log: [{ id: string; detail: number | null }, void];
   log_problem: [void, string | null];
   show_settings: [void, void];
+  /** Opens the window with the charts behind an entry. */
+  show_dashboard: [{ id: string }, void];
+  /** The entry that window is about. */
+  shown_dashboard: [void, string | null];
   hide_popover: [void, void];
   resize_popover: [{ height: number }, void];
   updates: [void, Updates];
@@ -62,6 +66,8 @@ export type BackendCommand = keyof Backend;
 export interface Events extends SharedEvents {
   /** Switched in the menu or the settings. */
   autostart: boolean;
+  /** Another system was chosen for the window with the charts. */
+  dashboard: null;
   updates: Updates;
 }
 
@@ -72,5 +78,5 @@ export const on = listener<Events>();
 export const BACKEND_COMMANDS = Object.keys({
   language: 1, status: 1, check_now: 1, confirm: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
   try_entry: 1, open_link: 1, open_log: 1, log_problem: 1, kube_contexts: 1, kube_namespaces: 1, kube_workloads: 1,
-  show_settings: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1,
+  dashboard: 1, show_settings: 1, show_dashboard: 1, shown_dashboard: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

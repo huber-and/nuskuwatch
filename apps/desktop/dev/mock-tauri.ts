@@ -20,6 +20,7 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Config, Detail, EntryStatus, Outcome, Status } from '@nuskuwatch/ui/platform/backend';
+import { chartsOf } from '../../../packages/ui/dev/mock-charts';
 import type { Backend, BackendCommand, Updates } from '../src/platform/backend';
 
 const minutes = (count: number) => Date.now() - count * 60_000;
@@ -51,7 +52,7 @@ export const mock = {
         detail('db', 'warning', '2 von 3 bereit', { workload: 'statefulset/db' }),
       ])),
       entry('Alarme', 'Prod', 'grafana', outcome('ok', '14 Regeln ruhig'), { link: 'https://grafana.example.com/alerting/list' }),
-      entry('tpm-web', 'Prod', 'http', outcome('ok', 'HTTP 200', 71), { name: 'Erreichbar', system: 'TPM', symbol: 'building-factory', link: 'https://tpm.example.com' }),
+      entry('tpm-web', 'Prod', 'http', outcome('ok', 'HTTP 200', 71), { name: 'Erreichbar', system: 'TPM', symbol: 'building-factory', link: 'https://tpm.example.com', hasDashboard: true }),
       entry('tpm-log', 'Prod', 'loki', outcome('ok', '0 Zeilen in 5 min', 90), { name: 'Log', system: 'TPM' }),
       entry('login-web', 'Prod', 'http', outcome('ok', 'HTTP 200', 38), { name: 'Erreichbar', system: 'Keycloak', symbol: 'key' }),
       entry('login-tls', 'Prod', 'tls', outcome('warning', 'Noch 12 Tage gültig', 31), { name: 'Zertifikat', system: 'Keycloak' }),
@@ -82,6 +83,11 @@ export const mock = {
     mock.status = { ...mock.status, ...status };
     await emit('status', mock.status);
   },
+  shownDashboard: 'tpm-web' as string | null,
+  async showDashboard(id: string): Promise<void> {
+    mock.shownDashboard = id;
+    await emit('dashboard');
+  },
   async showUpdates(updates: Partial<Updates>): Promise<void> {
     mock.updates = { ...mock.updates, ...updates };
     await emit('updates', mock.updates);
@@ -110,6 +116,9 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   kube_namespaces: () => ['default', 'shop'],
   kube_workloads: () => [detail('api', 'ok', '2/2', { workload: 'deployment/api' }), detail('db', 'ok', '3/3', { workload: 'statefulset/db' })],
   show_settings: () => undefined,
+  show_dashboard: ({ id }) => void mock.showDashboard(id),
+  shown_dashboard: () => mock.shownDashboard,
+  dashboard: ({ span }) => chartsOf(span),
   hide_popover: () => undefined,
   resize_popover: () => undefined,
   updates: () => mock.updates,

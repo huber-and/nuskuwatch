@@ -17,6 +17,7 @@
  */
 
 @import '@nuskuwatch/ui/styles.css';
+@import '@nuskuwatch/ui/dashboard.css';
 
 /* Popover */
 .popover { height: 100vh; overflow: hidden; border: 1px solid var(--border); }
@@ -36,6 +37,7 @@
 .popover button.name { padding: 0; border: 0; background: none; }
 .popover button.name:hover { text-decoration: underline; }
 .popover .line .name { font-weight: 600; }
+.popover .line button .picture { width: 15px; height: 15px; margin: 2px 0; vertical-align: top; }
 .popover .line button:not(.name), .popover li button:not(.name) { padding: 0 6px; font-size: 11px; }
 .popover li .latency { flex: 0 1 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message { padding-left: 25px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -48,3 +50,6 @@
 .popover .toggle { margin-left: -4px; padding: 0 4px; border: 0; }
 .popover ul { margin: 2px 0 2px 25px; list-style: none; }
 .popover li { padding: 2px 0; }
+
+/* Dashboard */
+.dashboard #content { padding: 12px 16px 16px; }

@@ -16,7 +16,7 @@
  * @author Andreas Huber
  */
 
-import { locale } from '@nuskuwatch/ui/core/i18n';
+import { locale } from '../core/i18n';
 
 /** Values as Grafana's units want them. A unit that is not known here stays away: a bare number is better than a wrong one. */
 

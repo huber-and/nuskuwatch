@@ -14,7 +14,7 @@
 //
 // Author: Andreas Huber
 
-//! The two windows: the popover at the icon and the settings.
+//! The windows: the popover at the icon, the settings and the charts of a system.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -160,17 +160,35 @@ fn position(
 }
 
 pub fn show_settings(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window("settings") {
+    let title = t("NuskuWatch – Einstellungen", "NuskuWatch – Settings");
+    show(app, "settings", title, (760.0, 560.0), (560.0, 400.0))
+}
+
+/// Which one it shows is up to the page.
+pub fn show_dashboard(app: &AppHandle) -> tauri::Result<()> {
+    let title = t("NuskuWatch – Diagramme", "NuskuWatch – Charts");
+    show(app, "dashboard", title, (1024.0, 768.0), (640.0, 400.0))
+}
+
+/// Brings a window to the front. If there is none yet, it is created with the page of the same name.
+fn show(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    size: (f64, f64),
+    least: (f64, f64),
+) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(label) {
         window.unminimize()?;
         window.show()?;
         return window.set_focus();
     }
-    let window =
-        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-            .title(t("NuskuWatch – Einstellungen", "NuskuWatch – Settings"))
-            .inner_size(760.0, 560.0)
-            .min_inner_size(560.0, 400.0)
-            .build()?;
+    let page = WebviewUrl::App(format!("{label}.html").into());
+    let window = WebviewWindowBuilder::new(app, label, page)
+        .title(title)
+        .inner_size(size.0, size.1)
+        .min_inner_size(least.0, least.1)
+        .build()?;
     window.set_focus()
 }
 

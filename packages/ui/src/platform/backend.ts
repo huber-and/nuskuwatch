@@ -156,7 +156,7 @@ export interface Entry {
   readonly paused: boolean;
   readonly interval?: number;
   readonly link: string;
-  /** The address of a Grafana dashboard. NuskuBoard shows its charts for the system. */
+  /** The address of a Grafana dashboard. Its charts give a closer look at the system. */
   readonly dashboard?: string;
   readonly log?: Log;
   readonly check: Check;
@@ -188,6 +188,59 @@ export interface KubeTools {
   readonly kubeconfig: string;
 }
 
+export interface Series {
+  readonly name: string;
+  /** Seconds since 1970 and the value. */
+  readonly points: ReadonlyArray<readonly [time: number, value: number]>;
+}
+
+/** A line of a log. */
+export interface Row {
+  /** Milliseconds since 1970. */
+  readonly time: number;
+  /** As the log says it, such as `WARN`. May be empty. */
+  readonly level: string;
+  readonly service: string;
+  readonly message: string;
+  /** What else there is to read, such as a stack trace. */
+  readonly detail: string;
+}
+
+export interface Panel {
+  readonly title: string;
+  readonly kind: 'lines' | 'stat' | 'log';
+  /** Of 24 columns. */
+  readonly width: number;
+  /** As Grafana calls it, such as `bytes`. */
+  readonly unit: string;
+  readonly decimals: number | null;
+  readonly min: number | null;
+  readonly max: number | null;
+  /** How to get one value out of many, such as `lastNotNull`. */
+  readonly calc: string;
+  readonly steps: ReadonlyArray<{ readonly value: number | null; readonly color: string }>;
+  /** Seconds between two points. A larger distance is a gap. */
+  readonly step: number;
+  readonly series: readonly Series[];
+  /** The newest first. */
+  readonly rows: readonly Row[];
+  /** How many lines there are beyond those. Of a log, only that there are some. */
+  readonly more: number;
+  readonly error: string | null;
+}
+
+/** What a Grafana dashboard shows. Times are seconds since 1970. */
+export interface Charts {
+  readonly title: string;
+  readonly from: number;
+  readonly to: number;
+  /** Seconds until the dashboard wants to be asked again. */
+  readonly refresh: number;
+  readonly panels: readonly Panel[];
+  /** Titles of what cannot be shown here. */
+  readonly skipped: readonly string[];
+}
+
 /** The commands both apps have, with their arguments and result. Each app adds its own. */
 export interface SharedBackend {
   language: [void, Locale];
@@ -200,6 +253,8 @@ export interface SharedBackend {
   reload_config: [void, void];
   /** `secrets` holds only those that were entered. */
   save_config: [{ config: Config; secrets: Readonly<Record<string, string>> }, void];
+  /** The charts behind an entry for the last `span` seconds. */
+  dashboard: [{ id: string; span: number }, Charts];
   try_entry: [{ entry: Entry; config: Config; secret: string | null }, Outcome];
 }
 

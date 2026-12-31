@@ -25,7 +25,7 @@ export default defineConfig({
   build: {
     // WKWebView on macOS 12+ and the evergreen WebView2.
     target: ['safari15.4', 'chrome111'],
-    rollupOptions: { input: ['popover.html', 'settings.html'] },
+    rollupOptions: { input: ['popover.html', 'settings.html', 'dashboard.html'] },
   },
   test: { environment: 'jsdom' },
 });

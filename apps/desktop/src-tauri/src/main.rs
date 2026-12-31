@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nuskuwatch_core::config::{self, Config, Entry, UpdateCheck};
+use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::kubectl::{self, Kubectl};
 use nuskuwatch_core::lang::{self, t};
 use nuskuwatch_core::monitor::{Monitor, Status};
@@ -52,6 +53,10 @@ struct Paths {
 /// The last status that was sent, because most checks change nothing worth drawing.
 #[derive(Default)]
 struct Published(Mutex<Option<Status>>);
+
+/// The entry whose charts are shown.
+#[derive(Default)]
+struct ShownDashboard(Mutex<Option<String>>);
 
 /// Tells the windows and the icon what is known now.
 pub fn publish(app: &AppHandle) {
@@ -278,10 +283,35 @@ fn kube_workloads(
         .map_err(kubectl::Problem::text)
 }
 
+/// The charts behind an entry for the last `span` seconds.
 #[tauri::command]
+async fn dashboard(
+    monitor: tauri::State<'_, Monitoring>,
+    id: String,
+    span: i64,
+) -> Result<Dashboard, String> {
+    monitor.dashboard(&id, span).await
+}
+
+// Not on the main thread: on Windows, a new window would wait there for itself.
+#[tauri::command(async)]
 fn show_settings(app: AppHandle) -> Result<(), String> {
     windows::hide_popover(&app);
     windows::show_settings(&app).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn show_dashboard(app: AppHandle, id: String) -> Result<(), String> {
+    app.state::<ShownDashboard>().0.lock().unwrap().replace(id);
+    windows::hide_popover(&app);
+    let _ = app.emit("dashboard", ());
+    windows::show_dashboard(&app).map_err(|error| error.to_string())
+}
+
+/// What the window with the charts is about. It asks when it opens and when another system is chosen.
+#[tauri::command]
+fn shown_dashboard(shown: tauri::State<ShownDashboard>) -> Option<String> {
+    shown.0.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -351,6 +381,7 @@ fn main() {
         )
         .manage(windows::Popover::default())
         .manage(Published::default())
+        .manage(ShownDashboard::default())
         .manage(Updates::default())
         .invoke_handler(tauri::generate_handler![
             language,
@@ -369,7 +400,10 @@ fn main() {
             kube_contexts,
             kube_namespaces,
             kube_workloads,
+            dashboard,
             show_settings,
+            show_dashboard,
+            shown_dashboard,
             hide_popover,
             resize_popover,
             updates,

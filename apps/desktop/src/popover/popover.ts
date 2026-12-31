@@ -21,7 +21,7 @@ import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title as titleOf
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
-import { symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
+import { picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Updates } from '../platform/backend';
 import { installHint, installLabel, updateText } from '../ui/updates';
 
@@ -112,6 +112,8 @@ function systemRow(system: System): HTMLElement {
   title.classList.add('name');
   title.setAttribute('aria-expanded', String(open));
   line.append(systemSymbol(system), title);
+  const charts = entries.find((entry) => entry.hasDashboard);
+  if (charts) line.append(chartsButton(charts.id));
   const active = entries.filter((entry) => entry.state !== 'paused');
   if (active.length) {
     const again = button('↻', t('Jetzt prüfen', 'Check now'), () => Promise.all(active.map(({ id }) => call('check_now', { id }))));
@@ -141,6 +143,8 @@ function row(entry: EntryStatus, inside = false): HTMLElement {
   name.classList.add('name');
   line.append(symbol(inside ? { ...entry, symbol: '' } : entry, entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
+  // Those of a system are next to its name.
+  if (entry.hasDashboard && !inside) line.append(chartsButton(id));
   if (entry.hasLog) line.append(logButton(id, null));
   if (entry.confirmable) {
     const seen = button('✓', t('Gesehen: ausblenden, bis neue Zeilen kommen', 'Seen: hide until there are new lines'), () => call('confirm', { id }));
@@ -186,6 +190,13 @@ function detailList(entry: EntryStatus, details: readonly Detail[]): HTMLElement
     items.append(item);
   }
   return items;
+}
+
+function chartsButton(id: string): HTMLButtonElement {
+  const node = button('', t('Diagramme zeigen', 'Show the charts'), () => call('show_dashboard', { id }));
+  node.setAttribute('aria-label', node.title);
+  node.append(picture('chart-line', 'http'));
+  return node;
 }
 
 function logButton(id: string, detail: number | null): HTMLButtonElement {

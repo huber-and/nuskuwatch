@@ -16,10 +16,10 @@
  * @author Andreas Huber
  */
 
-import { t } from '@nuskuwatch/ui/core/i18n';
-import { timeOfDay } from '@nuskuwatch/ui/core/states';
-import { element } from '@nuskuwatch/ui/ui/dom';
-import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { t } from '../core/i18n';
+import { timeOfDay } from '../core/states';
+import { element } from '../ui/dom';
+import { lamp } from '../ui/lamp';
 import type { Charts, Panel, Series } from '../platform/backend';
 import { format, ticks } from './format';
 import { log } from './log';

@@ -16,9 +16,9 @@
  * @author Andreas Huber
  */
 
-import { t } from '@nuskuwatch/ui/core/i18n';
-import { timeOfDay, type System } from '@nuskuwatch/ui/core/states';
-import { element } from '@nuskuwatch/ui/ui/dom';
+import { t } from '../core/i18n';
+import { timeOfDay, type System } from '../core/states';
+import { element } from '../ui/dom';
 import { call, type Charts } from '../platform/backend';
 import { panel, type Colours } from './charts';
 
@@ -27,7 +27,7 @@ const REFRESH = 60;
 /** What there is to choose from, in minutes. */
 const SPANS = [15, 30, 60, 180, 360, 720, 1440, 2880, 10_080] as const;
 const USUAL = SPANS.indexOf(60);
-/** The overview comes back by itself when nobody touches the screen. */
+/** The way back is taken by itself when nobody touches the screen. */
 const IDLE = 3 * 60_000;
 
 function spanName(minutes: number): string {
@@ -42,13 +42,19 @@ export interface Closer {
   close(): void;
 }
 
-/** A closer look at a system: the charts of its Grafana dashboard. `id` is the entry that names it. */
-export function closer(system: System, id: string, back: () => void): Closer {
+/**
+ * A closer look at a system: the charts of its Grafana dashboard. `id` is the entry that names it.
+ * `back` leads to the overview, where both share a window.
+ */
+export function closer(system: Pick<System, 'group' | 'name'>, id: string, back?: () => void): Closer {
   const node = element('section', 'closer');
   const bar = element('div', 'bar');
-  const leave = element('button', '', t('‹ Übersicht', '‹ Overview'));
-  leave.type = 'button';
-  leave.addEventListener('click', back);
+  if (back) {
+    const leave = element('button', '', t('‹ Übersicht', '‹ Overview'));
+    leave.type = 'button';
+    leave.addEventListener('click', back);
+    bar.append(leave);
+  }
   const note = element('p', '', t('Wird geladen …', 'Loading …'));
   const words = element('div', 'words');
   words.append(element('h2', '', [system.group, system.name].filter(Boolean).join(' › ')), note);
@@ -69,7 +75,7 @@ export function closer(system: System, id: string, back: () => void): Closer {
       void load();
     });
   }
-  bar.append(leave, words, less, span, more);
+  bar.append(words, less, span, more);
   const panels = element('div', 'panels');
   node.append(bar, panels);
 
@@ -94,6 +100,8 @@ export function closer(system: System, id: string, back: () => void): Closer {
   };
   const load = async () => {
     clearTimeout(next);
+    // A window nobody sees asks for nothing.
+    if (document.hidden) return;
     const mine = ++run;
     try {
       const charts = await call('dashboard', { id, span: SPANS[chosen]! * 60 });
@@ -111,11 +119,14 @@ export function closer(system: System, id: string, back: () => void): Closer {
   choose(USUAL);
   void load();
 
-  let idle = setTimeout(back, IDLE);
+  const seen = () => void load();
+  document.addEventListener('visibilitychange', seen);
+  let idle: ReturnType<typeof setTimeout> | undefined;
   const touched = () => {
     clearTimeout(idle);
-    idle = setTimeout(back, IDLE);
+    if (back) idle = setTimeout(back, IDLE);
   };
+  touched();
   const signs = ['pointerdown', 'scroll'] as const;
   for (const sign of signs) document.addEventListener(sign, touched, { passive: true });
   return {
@@ -125,6 +136,7 @@ export function closer(system: System, id: string, back: () => void): Closer {
       open = false;
       clearTimeout(next);
       clearTimeout(idle);
+      document.removeEventListener('visibilitychange', seen);
       for (const sign of signs) document.removeEventListener(sign, touched);
     },
   };

@@ -96,7 +96,9 @@ fn choose(app: &AppHandle, id: &str) {
             }
         }
         "settings" => {
-            let _ = windows::show_settings(app);
+            // On Windows, a new window must not be made inside of an event.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { windows::show_settings(&app) });
         }
         "quit" => app.exit(0),
         _ => (),

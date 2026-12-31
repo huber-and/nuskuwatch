@@ -20,12 +20,12 @@ import refresh from '@tabler/icons/outline/refresh.svg?raw';
 import settings from '@tabler/icons/outline/settings.svg?raw';
 import { t } from '@nuskuwatch/ui/core/i18n';
 import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title, worst, type System } from '@nuskuwatch/ui/core/states';
+import { closer, type Closer } from '@nuskuwatch/ui/dashboard/closer';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
 import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on } from '../platform/backend';
-import { closer, type Closer } from './closer';
 
 const content = document.getElementById('content')!;
 let status: Status;

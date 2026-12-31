@@ -45,6 +45,8 @@ them, an unreachable server is down. Every state has a shape of its own, so the 
 - **Click** the icon for the list, with problems first. A click on an entry opens its address, in Grafana the
   alert rules or the log lines, unless you give it a link of its own.
 - **Open the app again**, for example with Spotlight, to see the list when the icon is hidden.
+- **A chart next to a name** opens the Grafana dashboard you gave that system in the settings, in a window of its own: its
+  lines, single values and log lines for the last hour or the time you choose with − and +, as often as the dashboard refreshes.
 - **Right-click** it to check now, mute notifications, switch *Start at login* on or off, open the settings or quit.
 - In the settings, *Test* tries an entry before you save it.
 

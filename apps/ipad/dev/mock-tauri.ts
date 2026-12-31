@@ -17,10 +17,11 @@
  */
 
 // Stands in for the Tauri backend when a page runs in a plain browser (`npm run dev`) or in a test.
-import type { Config, Detail, EntryStatus, Kind, Outcome, State, Status } from '@nuskuwatch/ui/platform/backend';
+import type { Charts, Config, Detail, EntryStatus, Kind, Outcome, State, Status } from '@nuskuwatch/ui/platform/backend';
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Backend, BackendCommand, Charts, Panel } from '../src/platform/backend';
+import { charts, chartsOf } from '../../../packages/ui/dev/mock-charts';
+import type { Backend, BackendCommand } from '../src/platform/backend';
 
 /** What the names in this example are about. */
 const symbols: Readonly<Record<string, string>> = {
@@ -59,43 +60,6 @@ const entries = [
   { ...entry('Portal', 'Dev', 'ok', 'Abgeschaltet (HTTP 503)'), symbol: 'layout-dashboard', off: true },
   entry('Router', '', 'ok', 'Port offen', 2),
 ];
-
-/** Something that goes up and down, the same every time. */
-function wave(name: string, height: number, phase: number, gap = false): Panel['series'][number] {
-  const now = Math.floor(Date.now() / 1000);
-  const points = Array.from({ length: 200 }, (_, index) => [now - (199 - index) * 108, height * (1 + 0.6 * Math.sin(index / 17 + phase) + 0.2 * Math.sin(index / 3 + phase))] as const);
-  return { name, points: gap ? points.filter((_, index) => index < 90 || index > 110) : points };
-}
-
-function chart(title: string, kind: Panel['kind'], width: number, unit: string, series: Panel['series'], more: Partial<Panel> = {}): Panel {
-  return { title, kind, width, unit, decimals: null, min: kind === 'lines' ? 0 : null, max: null, calc: 'lastNotNull', steps: [{ value: null, color: 'green' }], step: 108, series, rows: [], more: 0, error: null, ...more };
-}
-
-const line = (minutes: number, level: string, message: string, detail = '') => ({ time: Date.now() - minutes * 60_000, level, service: 'shop', message, detail });
-const rows = [
-  line(2, 'WARN', 'Invalid data format: [W]'),
-  line(9, 'ERROR', 'Reading the queue failed', 'java.net.SocketTimeoutException: Read timed out\n\tat com.example.shop.Queue.read(Queue.java:87)\n\tat com.example.shop.Worker.run(Worker.java:31)'),
-  line(31, 'WARN', 'A consumer is slow, and this message is so long that it does not fit into a single line of the table on the screen of an iPad of the sixth generation'),
-];
-
-const names = ['orders', 'billing', 'telemetry-ingest', 'notifications', 'audit', 'search-index', 'reports', 'a-consumer-with-a-really-long-name-that-does-not-fit'];
-
-export const charts: Charts = {
-  title: 'Nachrichten', from: Math.floor(Date.now() / 1000) - 21_600, to: Math.floor(Date.now() / 1000), refresh: 30, skipped: ['Ohne Abholer'],
-  panels: [
-    chart('Speicher belegt', 'stat', 4, 'percentunit', [wave('', 0.7, 0)], { steps: [{ value: null, color: 'green' }, { value: 0.5, color: 'orange' }, { value: 0.95, color: 'red' }] }),
-    chart('Streams', 'stat', 4, 'short', [{ name: '', points: [[0, 14]] }]),
-    chart('Verbindungen', 'stat', 4, 'short', [{ name: '', points: [[0, 12_345]] }]),
-    chart('Fehler', 'stat', 4, 'short', [{ name: '', points: [[0, 3]] }], { steps: [{ value: null, color: 'green' }, { value: 1, color: 'red' }] }),
-    chart('Größe je Knoten', 'stat', 8, 'bytes', [wave('knoten-1', 3e9, 0), wave('knoten-2', 2e9, 1)]),
-    chart('Rückstand je Abholer', 'lines', 12, 'short', names.map((name, index) => wave(name, 900 / (index + 1), index, index === 1)), { more: 2 }),
-    chart('Nachrichten je Stream', 'lines', 12, 'cps', names.slice(0, 3).map((name, index) => wave(name, 4 / (index + 1), index * 2))),
-    chart('Arbeitsspeicher', 'lines', 8, 'bytes', [wave('knoten-1', 9e7, 1)]),
-    chart('Prozessor', 'lines', 8, 'percent', [wave('knoten-1', 12, 2)], { error: 'Grafana: HTTP 400 parse error', series: [] }),
-    chart('Schnittstellenfehler', 'lines', 8, 'cps', [{ name: 'knoten-1', points: Array.from({ length: 200 }, (_, index) => [Math.floor(Date.now() / 1000) - (199 - index) * 108, 0] as const) }]),
-    chart('Logging', 'log', 24, '', [], { rows, more: 1 }),
-  ],
-};
 
 export const mock = {
   /** What a dashboard answers. A text is a refusal. */
@@ -142,10 +106,7 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   keep_awake: () => undefined,
   dashboard: ({ span }) => {
     if (typeof mock.charts === 'string') throw mock.charts;
-    // Not more than there is.
-    const { to, panels } = mock.charts;
-    const cut = panels.map((it) => (it.kind === 'stat' ? it : { ...it, series: it.series.map((line) => ({ ...line, points: line.points.filter(([time]) => time >= to - span) })) }));
-    return { ...mock.charts, from: to - span, panels: cut };
+    return chartsOf(span, mock.charts);
   },
 };
 

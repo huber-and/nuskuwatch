@@ -16,9 +16,9 @@
  * @author Andreas Huber
  */
 
-import { t } from '@nuskuwatch/ui/core/i18n';
-import { element } from '@nuskuwatch/ui/ui/dom';
-import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { t } from '../core/i18n';
+import { element } from '../ui/dom';
+import { lamp } from '../ui/lamp';
 import type { Panel, Row } from '../platform/backend';
 
 /** What a level means here. */

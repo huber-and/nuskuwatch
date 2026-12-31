@@ -21,13 +21,14 @@ import { beforeEach, expect, test, vi } from 'vitest';
 type Mock = typeof import('../dev/mock-tauri').mock;
 
 /** Loads a page as its HTML file does, with the stand-in for the backend. */
-async function open(page: 'popover' | 'settings', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
+async function open(page: 'popover' | 'settings' | 'dashboard', prepare: (mock: Mock) => void = () => undefined): Promise<Mock> {
   vi.resetModules();
   document.body.className = page;
   document.body.innerHTML = '<main id="content"></main>';
   const { mock } = await import('../dev/mock-tauri');
   prepare(mock);
   if (page === 'popover') await import('../src/popover/start');
+  else if (page === 'dashboard') await import('../src/dashboard/start');
   else await import('../src/settings/start');
   return mock;
 }
@@ -71,6 +72,37 @@ test('a system opens on a click and is checked as a whole', async () => {
   await vi.waitFor(() => expect(called(mock, 'check_now')).toEqual([{ id: 'tpm-web' }, { id: 'tpm-log' }]));
   button('TPM').click();
   await vi.waitFor(() => expect(tpm().querySelector('.checks')).toBeNull());
+});
+
+test('a system with a dashboard opens its charts', async () => {
+  const mock = await open('popover');
+  const charts = document.querySelectorAll<HTMLElement>('[aria-label="Diagramme zeigen"]');
+  expect(charts).toHaveLength(1);
+  charts[0]!.click();
+  expect(called(mock, 'show_dashboard')).toEqual([{ id: 'tpm-web' }]);
+});
+
+test('the window with the charts follows what is chosen', async () => {
+  const mock = await open('dashboard');
+  await vi.waitFor(() => expect(document.querySelectorAll('figure')).toHaveLength(11));
+  const title = () => document.querySelector('h2')?.textContent;
+  expect(title()).toBe('Prod › TPM');
+  // There is no overview to go back to.
+  expect(button('‹ Übersicht')).toBeUndefined();
+  expect(called(mock, 'dashboard')).toEqual([{ id: 'tpm-web', span: 3600 }]);
+  await mock.showDashboard('Shop');
+  await vi.waitFor(() => expect(title()).toBe('Prod › Shop'));
+  await mock.showDashboard('gone');
+  await vi.waitFor(() => expect(text()).toBe('Diesen Eintrag gibt es nicht mehr.'));
+});
+
+test('a window with charts that nobody sees asks for nothing', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const mock = await open('dashboard');
+  expect(called(mock, 'dashboard')).toHaveLength(0);
+  hidden.mockRestore();
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(called(mock, 'dashboard')).toHaveLength(1);
 });
 
 test('what a log said can be confirmed', async () => {
