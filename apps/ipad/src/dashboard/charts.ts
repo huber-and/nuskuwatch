@@ -22,6 +22,7 @@ import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
 import type { Charts, Panel, Series } from '../platform/backend';
 import { format, ticks } from './format';
+import { log } from './log';
 
 /** Lines and single values, drawn by hand: Grafana's own page would need a sign-in and a faster iPad. */
 
@@ -62,15 +63,16 @@ function path(points: Series['points'], step: number, x: (time: number) => numbe
   }).join('');
 }
 
-export function panel(it: Panel, { from, to }: Charts, colours: Colours): HTMLElement {
+export function panel(it: Panel, { from, to }: Charts, colours: Colours, opened: Set<string>): HTMLElement {
   const node = element('figure', it.kind);
   // Narrower ones could not be read.
   const width = it.kind === 'stat' ? Math.max(4, it.width) : Math.max(8, it.width);
   node.style.gridColumn = `span ${width}`;
   node.append(element('figcaption', '', it.title));
   if (it.error !== null) node.append(element('p', 'error', it.error));
-  if (it.series.length) node.append(...(it.kind === 'stat' ? stat(it) : lines(it, from, to, width, colours)));
-  else if (it.error === null) node.append(element('p', 'none', t('Keine Daten', 'No data')));
+  if (it.rows.length) node.append(...log(it, opened));
+  else if (it.series.length) node.append(...(it.kind === 'stat' ? stat(it) : lines(it, from, to, width, colours)));
+  else if (it.error === null) node.append(element('p', 'none', it.kind === 'log' ? t('Keine Einträge in diesem Zeitraum', 'Nothing in this time') : t('Keine Daten', 'No data')));
   return node;
 }
 

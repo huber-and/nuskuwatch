@@ -68,8 +68,15 @@ function wave(name: string, height: number, phase: number, gap = false): Panel['
 }
 
 function chart(title: string, kind: Panel['kind'], width: number, unit: string, series: Panel['series'], more: Partial<Panel> = {}): Panel {
-  return { title, kind, width, unit, decimals: null, min: kind === 'lines' ? 0 : null, max: null, calc: 'lastNotNull', steps: [{ value: null, color: 'green' }], step: 108, series, more: 0, error: null, ...more };
+  return { title, kind, width, unit, decimals: null, min: kind === 'lines' ? 0 : null, max: null, calc: 'lastNotNull', steps: [{ value: null, color: 'green' }], step: 108, series, rows: [], more: 0, error: null, ...more };
 }
+
+const line = (minutes: number, level: string, message: string, detail = '') => ({ time: Date.now() - minutes * 60_000, level, service: 'shop', message, detail });
+const rows = [
+  line(2, 'WARN', 'Invalid data format: [W]'),
+  line(9, 'ERROR', 'Reading the queue failed', 'java.net.SocketTimeoutException: Read timed out\n\tat com.example.shop.Queue.read(Queue.java:87)\n\tat com.example.shop.Worker.run(Worker.java:31)'),
+  line(31, 'WARN', 'A consumer is slow, and this message is so long that it does not fit into a single line of the table on the screen of an iPad of the sixth generation'),
+];
 
 const names = ['orders', 'billing', 'telemetry-ingest', 'notifications', 'audit', 'search-index', 'reports', 'a-consumer-with-a-really-long-name-that-does-not-fit'];
 
@@ -86,6 +93,7 @@ export const charts: Charts = {
     chart('Arbeitsspeicher', 'lines', 8, 'bytes', [wave('knoten-1', 9e7, 1)]),
     chart('Prozessor', 'lines', 8, 'percent', [wave('knoten-1', 12, 2)], { error: 'Grafana: HTTP 400 parse error', series: [] }),
     chart('Schnittstellenfehler', 'lines', 8, 'cps', [{ name: 'knoten-1', points: Array.from({ length: 200 }, (_, index) => [Math.floor(Date.now() / 1000) - (199 - index) * 108, 0] as const) }]),
+    chart('Logging', 'log', 24, '', [], { rows, more: 1 }),
   ],
 };
 

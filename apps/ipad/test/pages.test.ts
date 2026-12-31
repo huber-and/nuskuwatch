@@ -164,14 +164,14 @@ test('a tap on a system shows its charts, and the way back', async () => {
   const label = 'Diagramme von „MQTT“ zeigen';
   const system = () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.closest('article')!;
   system().click();
-  await vi.waitFor(() => expect(document.querySelectorAll('figure')).toHaveLength(10));
+  await vi.waitFor(() => expect(document.querySelectorAll('figure')).toHaveLength(11));
   expect(mock.calls).toContainEqual(['dashboard', { id: 'Prod/MQTT/Port', span: 3600 }]);
   expect(text('.closer h2')).toBe('Prod › MQTT');
   expect(text('.closer .bar p')).toContain('nicht darstellbar: Ohne Abholer');
   // The problems elsewhere stay in sight, and a new status does not close it.
   await mock.show({});
   expect(text('h1')).toBe('3 von 25 auffällig');
-  expect(document.querySelectorAll('figure')).toHaveLength(10);
+  expect(document.querySelectorAll('figure')).toHaveLength(11);
   expect(text('.stat .down strong')).toBe('3');
   expect(text('figure .error')).toContain('parse error');
   document.querySelector<HTMLElement>('[aria-label="Alles jetzt prüfen"]')!.click();
@@ -214,4 +214,20 @@ test('the charts are asked for again as often as the dashboard says', async () =
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('a dashboard shows its log, and what is unfolded stays so', async () => {
+  await open('dashboard');
+  document.querySelector<HTMLElement>('.tiles .charts')!.click();
+  await vi.waitFor(() => expect(document.querySelectorAll('.rows li')).toHaveLength(3));
+  expect(document.querySelectorAll('.rows .lamp')).toHaveLength(3);
+  expect(text('.log .at')).toBe('Nur die neuesten 3 Zeilen');
+  const details = () => document.querySelector('details')!;
+  expect(details().querySelector('pre')!.textContent).toContain('Queue.java:87');
+  details().open = true;
+  details().dispatchEvent(new Event('toggle'));
+  const before = details();
+  document.querySelector<HTMLElement>('[aria-label="Alles jetzt prüfen"]')!.click();
+  await vi.waitFor(() => expect(details()).not.toBe(before));
+  expect(details().open).toBe(true);
 });

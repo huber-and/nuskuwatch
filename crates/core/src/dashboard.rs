@@ -14,12 +14,10 @@
 //
 // Author: Andreas Huber
 
-//! States and how they change. Knows nothing about where a result comes from.
-
 //! The charts of a Grafana dashboard, for a closer look at a system.
 //!
-//! Only what Prometheus answers and what can be shown as lines or as single values. The data comes the same way as the
-//! log lines: through the data source of Grafana, which a token with the role "Viewer" may read.
+//! Only what Prometheus answers and what can be shown as lines or as single values, and the log lines of Loki. The data
+//! comes through the data sources of Grafana, which a token with the role "Viewer" may read.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -49,6 +47,12 @@ const LONGEST: i64 = 30 * DAY;
 const USUAL_REFRESH: i64 = MINUTE;
 /// Grafana does not go below it either, unless it is told to.
 const MIN_REFRESH: i64 = 5;
+/// How often a time is looked at again while it passes. A week does not change within seconds, but is a lot to read.
+const LOOKS: i64 = 720;
+/// Log lines of one panel.
+const MAX_ROWS: usize = 50;
+const MAX_MESSAGE: usize = 500;
+const MAX_DETAIL: usize = 6000;
 const ALL: &str = ".*";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -70,6 +74,7 @@ pub struct Dashboard {
 pub enum Kind {
     Lines,
     Stat,
+    Log,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -90,7 +95,9 @@ pub struct Panel {
     /// Seconds between two points. A larger distance is a gap.
     pub step: i64,
     pub series: Vec<Series>,
-    /// How many lines there are beyond those.
+    /// The newest first.
+    pub rows: Vec<Row>,
+    /// How many lines there are beyond those. Of a log, only that there are some.
     pub more: usize,
     pub error: Option<String>,
 }
@@ -109,6 +116,19 @@ pub struct Series {
     pub points: Vec<(i64, f64)>,
 }
 
+/// A line of a log.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Row {
+    /// Milliseconds since 1970.
+    pub time: i64,
+    /// As the log says it, such as `WARN`. May be empty.
+    pub level: String,
+    pub service: String,
+    pub message: String,
+    /// What else there is to read, such as a stack trace.
+    pub detail: String,
+}
+
 /// What the address of a dashboard says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Address {
@@ -124,6 +144,12 @@ struct Query {
     expression: String,
     legend: String,
     step: i64,
+    log: bool,
+}
+
+enum Answer {
+    Series(Vec<Series>),
+    Rows(Vec<Row>),
 }
 
 /// The instance a dashboard belongs to, and what is asked for.
@@ -196,12 +222,17 @@ pub async fn load(
     for (_, panel, found) in answers {
         let panel = &mut dashboard.panels[panel];
         match found {
-            Ok(series) => panel.series.extend(series),
+            Ok(Answer::Series(series)) => panel.series.extend(series),
+            Ok(Answer::Rows(rows)) => panel.rows.extend(rows),
             Err(error) => panel.error = Some(error),
         }
     }
     for panel in &mut dashboard.panels {
-        panel.more = keep_highest(&mut panel.series);
+        panel.more = if panel.kind == Kind::Log {
+            keep_newest(&mut panel.rows)
+        } else {
+            keep_highest(&mut panel.series)
+        };
     }
     Ok(dashboard)
 }
@@ -228,13 +259,36 @@ fn keep_highest(series: &mut Vec<Series>) -> usize {
     more
 }
 
+/// Returns how many were dropped.
+fn keep_newest(rows: &mut Vec<Row>) -> usize {
+    rows.sort_by_key(|it| std::cmp::Reverse(it.time));
+    let more = rows.len().saturating_sub(MAX_ROWS);
+    rows.truncate(MAX_ROWS);
+    more
+}
+
 async fn ask(
     query: &Query,
     instance: &Grafana,
     token: Option<&str>,
     from: i64,
     to: i64,
-) -> Result<Vec<Series>, String> {
+) -> Result<Answer, String> {
+    if query.log {
+        let path = format!(
+            "/api/datasources/proxy/uid/{}/loki/api/v1/query_range",
+            query.source
+        );
+        let params = [
+            ("query", query.expression.as_str()),
+            ("start", &format!("{from}000000000")),
+            ("end", &format!("{to}000000000")),
+            // One more, to know whether there is more.
+            ("limit", &(MAX_ROWS + 1).to_string()),
+            ("direction", "backward"),
+        ];
+        return rows_in(&get(instance, token, &path, &params).await?).map(Answer::Rows);
+    }
     let path = format!(
         "/api/datasources/proxy/uid/{}/api/v1/query_range",
         query.source
@@ -248,7 +302,53 @@ async fn ask(
         ("end", &end.to_string()),
         ("step", &step.to_string()),
     ];
-    series_in(&get(instance, token, &path, &params).await?, &query.legend)
+    let answer = get(instance, token, &path, &params).await?;
+    series_in(&answer, &query.legend).map(Answer::Series)
+}
+
+fn rows_in(answer: &[u8]) -> Result<Vec<Row>, String> {
+    let answer: Value = serde_json::from_slice(answer).map_err(|_| nonsense())?;
+    let data = &answer["data"];
+    let streams = data["result"].as_array().ok_or_else(nonsense)?;
+    if data["resultType"] != "streams" {
+        return Err(t(
+            "Diese Abfrage liefert keine Logzeilen",
+            "This query gives no log lines",
+        )
+        .into());
+    }
+    let mut rows = Vec::new();
+    for stream in streams {
+        // What the query took out of the line is here, too.
+        let label = |names: &[&str]| {
+            let mut found = names.iter().map(|name| stream["stream"][*name].as_str());
+            let found = found.find_map(|it| it.map(str::trim).filter(|it| !it.is_empty()));
+            found.unwrap_or_default().to_string()
+        };
+        let level = label(&["level", "detected_level", "severity"]);
+        let service = label(&["service_name", "app", "container", "job"]);
+        let message = label(&["msg", "message"]);
+        let trace = label(&["stack_trace", "exception", "error"]);
+        for value in stream["values"].as_array().into_iter().flatten() {
+            let time: Option<i64> = value[0].as_str().and_then(|it| it.parse().ok());
+            let line = value[1].as_str().unwrap_or_default().trim();
+            let whole = if message.is_empty() { line } else { &message };
+            let first = whole.lines().next().unwrap_or_default();
+            let short: String = first.chars().take(MAX_MESSAGE).collect();
+            let mut detail = trace.clone();
+            if short.len() < whole.len() {
+                detail = format!("{whole}\n{trace}").trim().into();
+            }
+            rows.push(Row {
+                time: time.unwrap_or_default() / 1_000_000,
+                level: level.clone(),
+                service: service.clone(),
+                message: short,
+                detail: detail.chars().take(MAX_DETAIL).collect(),
+            });
+        }
+    }
+    Ok(rows)
 }
 
 fn series_in(answer: &[u8], legend: &str) -> Result<Vec<Series>, String> {
@@ -337,7 +437,7 @@ fn read(
         title: text(&dashboard["title"]),
         from: now - span,
         to: now,
-        refresh: refresh.max(MIN_REFRESH),
+        refresh: refresh.max(MIN_REFRESH).max(span / LOOKS),
         panels: Vec::new(),
         skipped: Vec::new(),
     };
@@ -347,12 +447,13 @@ fn read(
         let kind = match panel["type"].as_str().unwrap_or_default() {
             "timeseries" | "graph" => Some(Kind::Lines),
             "stat" | "gauge" | "bargauge" | "singlestat" => Some(Kind::Stat),
+            "logs" | "table" => Some(Kind::Log),
             // Nothing to see there but text.
             "text" => continue,
             _ => None,
         };
         let index = found.panels.len();
-        let asked = queries_of(panel, index, &variables, span);
+        let asked = queries_of(panel, index, &variables, span, kind == Some(Kind::Log));
         let (Some(kind), false, true) = (kind, asked.is_empty(), index < MAX_PANELS) else {
             found.skipped.push(title);
             continue;
@@ -380,6 +481,7 @@ fn read(
                 .collect(),
             step: asked.iter().map(|it| it.step).max().unwrap_or(MINUTE),
             series: Vec::new(),
+            rows: Vec::new(),
             more: 0,
             error: None,
         });
@@ -392,12 +494,13 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().into()
 }
 
-/// What a panel asks Prometheus.
+/// What a panel asks Prometheus, or Loki for a `log`.
 fn queries_of(
     panel: &Value,
     index: usize,
     variables: &HashMap<String, String>,
     span: i64,
+    log: bool,
 ) -> Vec<Query> {
     let targets = panel["targets"].as_array().into_iter().flatten();
     let query = |target: &Value| {
@@ -410,7 +513,7 @@ fn queries_of(
         } else {
             &panel["datasource"]
         };
-        if source["type"] != "prometheus" {
+        if source["type"] != if log { "loki" } else { "prometheus" } {
             return None;
         }
         let source = fill(source["uid"].as_str()?, &|name| {
@@ -441,6 +544,7 @@ fn queries_of(
             expression: fill(expression, &value),
             legend: fill(&text(&target["legendFormat"]), &value),
             step,
+            log,
         })
     };
     targets.filter_map(query).collect()
@@ -578,6 +682,11 @@ mod tests {
          "targets":[{"expr":"used[$__range]"}]},
         {"type":"timeseries","title":"Logs","gridPos":{"x":0,"y":1,"w":4},"datasource":{"type":"loki","uid":"l"},"targets":[{"expr":"x"}]}]}}"#;
 
+    const LOG: &str = r#"{"dashboard":{"title":"Shop","refresh":"5s",
+      "templating":{"list":[{"name":"app","type":"constant","query":"shop"}]},
+      "panels":[{"type":"table","title":"Logging","gridPos":{"x":0,"y":0,"w":24},"datasource":{"type":"loki","uid":"loki"},
+        "targets":[{"expr":"{app=\"$app\"} | logfmt | level =~ `WARN|ERROR`"}]}]}}"#;
+
     fn instance(url: &str) -> Grafana {
         Grafana {
             id: "g".into(),
@@ -645,6 +754,55 @@ mod tests {
         assert!(asked.iter().all(|it| it.starts_with(path)));
         assert!(asked[0].contains("rate%28sent%7Bcluster%3D%7E%22.*%22%7D%5B240s%5D%29"));
         assert!(asked[1].contains("used%5B21600s%5D"));
+    }
+
+    #[tokio::test]
+    async fn reads_the_lines_of_a_log() {
+        let lines = r#"{"data":{"resultType":"streams","result":[
+          {"stream":{"app":"shop","level":"WARN","msg":"Slow"},"values":[["1799999000000000000","level=WARN msg=Slow"]]},
+          {"stream":{"app":"shop","level":"ERROR","msg":"Broken\nbadly","stack_trace":"at x"},"values":[["1799999500000000000","…"]]},
+          {"stream":{"job":"j"},"values":[["1799999200000000000"," plain "]]}]}}"#;
+        let (url, requests) = serve(vec![("200 OK", LOG.into()), ("200 OK", lines.into())]);
+        let asked = Address {
+            uid: "shop".into(),
+            params: Vec::new(),
+        };
+        let found = load(&asked, &instance(&url), Some("a"), 86_400, NOW)
+            .await
+            .unwrap();
+        // A day is not read every five seconds.
+        assert_eq!((found.refresh, found.skipped.len()), (120, 0));
+        let panel = &found.panels[0];
+        assert_eq!((panel.kind, panel.more), (Kind::Log, 0));
+        let rows = panel.rows.iter();
+        let rows: Vec<_> = rows
+            .map(|it| (it.level.as_str(), it.message.as_str(), it.detail.as_str()))
+            .collect();
+        let broken = ("ERROR", "Broken", "Broken\nbadly\nat x");
+        assert_eq!(rows, [broken, ("", "plain", ""), ("WARN", "Slow", "")]);
+        assert_eq!(panel.rows[0].time, 1_799_999_500_000);
+        assert_eq!(panel.rows[1].service, "j");
+
+        requests.recv().unwrap();
+        let asked = requests.recv().unwrap();
+        assert!(asked.starts_with("GET /api/datasources/proxy/uid/loki/loki/api/v1/query_range?"));
+        assert!(asked.contains("shop%22%7D") && asked.contains("&limit=51&direction=backward"));
+        // Numbers over time are something else.
+        assert!(rows_in(br#"{"data":{"resultType":"matrix","result":[]}}"#).is_err());
+    }
+
+    #[test]
+    fn keeps_the_newest_lines() {
+        let row = |time| Row {
+            time,
+            level: String::new(),
+            service: String::new(),
+            message: String::new(),
+            detail: String::new(),
+        };
+        let mut rows: Vec<_> = (0..51).map(row).collect();
+        assert_eq!((keep_newest(&mut rows), rows.len()), (1, MAX_ROWS));
+        assert_eq!(rows[0].time, 50);
     }
 
     #[tokio::test]

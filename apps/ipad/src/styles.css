@@ -94,6 +94,18 @@ button, select, input:not([type='checkbox']), textarea { min-height: 40px; paddi
 .panels .stat figcaption { color: var(--muted); font-size: 13px; font-weight: 400; }
 .panels .none, .panels .error { padding: 12px 0; font-size: 14px; }
 .panels .none { color: var(--muted); }
+.rows { margin-top: 6px; }
+.rows li { border-top: 1px solid var(--border); }
+.rows .row { display: flex; align-items: baseline; gap: 12px; padding: 7px 0; font-size: 14px; }
+.rows summary { list-style: none; cursor: pointer; }
+.rows summary::-webkit-details-marker { display: none; }
+.rows summary::after { content: '›'; flex: none; margin-left: auto; color: var(--muted); font-size: 18px; line-height: 1; }
+.rows details[open] summary::after { transform: rotate(90deg); }
+.rows .row time, .rows .service { flex: none; color: var(--muted); font-size: 14px; font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.rows .level { display: flex; flex: none; align-items: center; gap: 6px; width: 84px; font-weight: 600; }
+.rows .lamp { width: 15px; height: 15px; }
+.rows .message { min-width: 0; overflow-wrap: anywhere; }
+.rows pre { margin: 0 0 9px; padding: 9px 11px; overflow-x: auto; border-radius: 6px; background: var(--chrome); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .panels ul { list-style: none; }
 .stat .lamp { width: 20px; height: 20px; }
 .stat .single strong { display: flex; align-items: center; gap: 7px; font-size: 26px; line-height: 1.3; white-space: nowrap; }

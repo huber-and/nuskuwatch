@@ -18,6 +18,7 @@
 
 import { expect, test } from 'vitest';
 import { judged } from '../src/dashboard/charts';
+import { weight } from '../src/dashboard/log';
 import { format, ticks } from '../src/dashboard/format';
 
 test('values look like their unit', () => {
@@ -49,4 +50,8 @@ test('thresholds become states', () => {
   const steps = [{ value: null, color: 'green' }, { value: 0.7, color: 'orange' }, { value: 0.8, color: 'red' }];
   expect([0.1, 0.7, 0.9].map((value) => judged(value, steps))).toEqual([undefined, 'warning', 'down']);
   expect(judged(1, [])).toBeUndefined();
+});
+
+test('levels of a log', () => {
+  expect(['ERROR', 'fatal', 'Warning', 'warn', 'INFO', ''].map(weight)).toEqual(['down', 'down', 'warning', 'warning', undefined, undefined]);
 });

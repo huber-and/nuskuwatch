@@ -74,6 +74,7 @@ export function closer(system: System, id: string, back: () => void): Closer {
   node.append(bar, panels);
 
   const colours = new Map<string, Colours>();
+  const opened = new Set<string>();
   let open = true;
   let next: ReturnType<typeof setTimeout> | undefined;
   let refresh = REFRESH;
@@ -85,7 +86,7 @@ export function closer(system: System, id: string, back: () => void): Closer {
       const key = `${index} ${it.title}`;
       const known = colours.get(key) ?? new Map<string, number>();
       colours.set(key, known);
-      return panel(it, charts, known);
+      return panel(it, charts, known, opened);
     }));
     const missing = charts.skipped.length ? t(`nicht darstellbar: ${charts.skipped.join(', ')}`, `cannot be shown: ${charts.skipped.join(', ')}`) : '';
     note.className = '';

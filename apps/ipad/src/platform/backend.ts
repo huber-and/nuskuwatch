@@ -25,9 +25,21 @@ export interface Series {
   readonly points: ReadonlyArray<readonly [time: number, value: number]>;
 }
 
+/** A line of a log. */
+export interface Row {
+  /** Milliseconds since 1970. */
+  readonly time: number;
+  /** As the log says it, such as `WARN`. May be empty. */
+  readonly level: string;
+  readonly service: string;
+  readonly message: string;
+  /** What else there is to read, such as a stack trace. */
+  readonly detail: string;
+}
+
 export interface Panel {
   readonly title: string;
-  readonly kind: 'lines' | 'stat';
+  readonly kind: 'lines' | 'stat' | 'log';
   /** Of 24 columns. */
   readonly width: number;
   /** As Grafana calls it, such as `bytes`. */
@@ -41,7 +53,9 @@ export interface Panel {
   /** Seconds between two points. A larger distance is a gap. */
   readonly step: number;
   readonly series: readonly Series[];
-  /** How many lines there are beyond those. */
+  /** The newest first. */
+  readonly rows: readonly Row[];
+  /** How many lines there are beyond those. Of a log, only that there are some. */
   readonly more: number;
   readonly error: string | null;
 }
