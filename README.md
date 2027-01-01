@@ -78,7 +78,7 @@ agree, and only if its signature is valid. The app then starts again.
 - **Grafana** needs the token of a service account with the role *Viewer*. NuskuWatch reads the rules from an address that Grafana's
   own pages use, `/api/prometheus/grafana/api/v1/rules`. Paused rules do not count.
 - **Log lines** are counted by Loki. Only the newest three are fetched, and only when the limit is reached. The service account needs the right to query the data
-  source; without data source permissions in Grafana, *Viewer* has it. If the computer slept or was offline, the next check looks at the time in between, up to a day, in pieces as long as the time of the check. What it finds there stays visible for an hour, or until you choose *Check*. The time before the app started is not looked at.
+  source; without data source permissions in Grafana, *Viewer* has it. If the computer slept or was offline, or NuskuWatch was not running, the next check looks at the time in between, up to a day, in pieces as long as the time of the check. What it finds there stays visible for an hour, or until you confirm it with ✓. How far each log was read is kept in `logs.json` next to the configuration, without any log lines.
 - **The link of a log entry** opens the lines in Grafana Explore. *Format in the link* is LogQL that is added to the query there, such as
   `| logfmt | line_format "{{.msg}}"`; the count does not use it. *Columns in Grafana* names labels, also those the format
   finds, and shows the lines as a table: the time, a column for each label, the line.

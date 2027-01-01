@@ -17,14 +17,15 @@
 //! Decides when to check what, and keeps the results.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use crate::checks::{grafana, http, loki, ping, tcp, tls, workloads};
-use crate::config::{origin, Auth, Check, Config, Entry, Grafana, Log};
+use crate::config::{self, origin, Auth, Check, Config, Entry, Grafana, Log};
 use crate::dashboard::{self, Dashboard};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
@@ -38,6 +39,8 @@ const RECHECK: i64 = 10_000;
 const SLEPT: i64 = 20_000;
 /// Until the network is back after that.
 const WAKE_UP: i64 = 5_000;
+/// How often it is written down how far the logs were read. After a crash, a little is read twice.
+const NOTE: i64 = 60_000;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -50,6 +53,8 @@ pub struct Monitor {
     wake: Notify,
     /// Whether kubectl and ping can be started.
     programs: bool,
+    /// Where it says how far the logs were read, so that the next start goes on from there.
+    notes: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -60,6 +65,8 @@ struct Inner {
     tracks: HashMap<String, Track>,
     sources: HashMap<String, Source>,
     logs: HashMap<String, Reading>,
+    /// When to write down how far the logs were read, if there is something new.
+    note_due: Option<i64>,
     notices: Notices,
     last_look: i64,
     /// Counts the checks that were started.
@@ -108,6 +115,24 @@ struct Reading {
     found: Option<(Outcome, i64)>,
     /// The user has seen everything up to here.
     confirmed: Option<i64>,
+}
+
+/// What is written down about a log. Its lines stay where they are.
+#[derive(Debug, Serialize, Deserialize)]
+struct Note {
+    to: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confirmed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    found: Option<Finding>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Finding {
+    state: State,
+    message: String,
+    at: Option<i64>,
+    link: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -178,6 +203,70 @@ impl Monitor {
             secrets: Arc::new(secrets),
             wake: Notify::new(),
             programs: true,
+            notes: None,
+        }
+    }
+
+    /// Goes on reading the logs where the last run stopped, and writes down how far it gets.
+    pub fn with_notes(self, path: PathBuf) -> Self {
+        let notes = std::fs::read(&path).unwrap_or_default();
+        // Without them, or with damaged ones, it starts afresh.
+        let notes: HashMap<String, Note> = serde_json::from_slice(&notes).unwrap_or_default();
+        let now = now();
+        let readings = notes.into_iter().map(|(id, note)| {
+            let found = note.found.map(|it| {
+                let mut outcome = Outcome::new(it.state, it.message);
+                outcome.certain = true;
+                (outcome.at, outcome.link) = (it.at, it.link);
+                // Nobody could see it in the meantime.
+                (outcome, now)
+            });
+            let reading = Reading {
+                to: note.to,
+                found,
+                confirmed: note.confirmed,
+            };
+            (id, reading)
+        });
+        self.inner.lock().unwrap().logs = readings.collect();
+        Self {
+            notes: Some(path),
+            ..self
+        }
+    }
+
+    /// What has to be written down now, if anything.
+    fn notes_at(&self, now: i64) -> Option<HashMap<String, Note>> {
+        let mut inner = self.inner.lock().unwrap();
+        if self.notes.is_none() || inner.note_due.is_none_or(|due| due > now) {
+            return None;
+        }
+        inner.note_due = None;
+        let known = |id: &str| inner.config.entries.iter().any(|it| it.id == id);
+        let logs = inner.logs.iter().filter(|(id, _)| known(id));
+        let notes = logs.map(|(id, reading)| {
+            let found = reading.found.as_ref().map(|(it, _)| Finding {
+                state: it.state,
+                message: it.message.clone(),
+                at: it.at,
+                link: it.link.clone(),
+            });
+            let note = Note {
+                to: reading.to,
+                confirmed: reading.confirmed,
+                found,
+            };
+            (id.clone(), note)
+        });
+        Some(notes.collect())
+    }
+
+    async fn write_notes(&self, now: i64) {
+        let (Some(path), Some(notes)) = (self.notes.clone(), self.notes_at(now)) else {
+            return;
+        };
+        if let Err(error) = blocking(move || config::write(&path, &notes)).await {
+            eprintln!("nuskuwatch: {error}");
         }
     }
 
@@ -256,6 +345,7 @@ impl Monitor {
         };
         reading.found = None;
         reading.confirmed = Some(now);
+        inner.note_due = Some(0);
         if let Some(track) = inner.tracks.get_mut(id) {
             track.confirm(t("Bestätigt", "Confirmed"), now);
         }
@@ -345,6 +435,7 @@ impl Monitor {
         tell: impl Fn(&str, &str),
     ) {
         loop {
+            self.write_notes(now()).await;
             let (due, messages) = self.look(now());
             for (title, text) in &messages {
                 tell(title, text);
@@ -595,6 +686,9 @@ impl Monitor {
             0 => i64::MAX,
             minutes => i64::try_from(minutes.saturating_mul(60_000)).unwrap_or(i64::MAX),
         };
+        if outcomes.iter().any(|it| it.read_to.is_some()) {
+            inner.note_due.get_or_insert(now + NOTE);
+        }
         let mut unconfirmed = false;
         let mut interval = u64::MAX;
         for (entry, outcome) in job.entries.into_iter().zip(outcomes) {
@@ -1025,6 +1119,56 @@ mod tests {
         monitor.inner.lock().unwrap().config.settings.hold = 0;
         assert_eq!(read(State::Down, None, 30_000_000), State::Down);
         assert_eq!(read(State::Ok, None, 90_000_000_000), State::Down);
+    }
+
+    #[tokio::test]
+    async fn the_next_start_goes_on_reading_where_the_last_one_stopped() {
+        let path = std::env::temp_dir().join(format!("nuskuwatch-notes-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let start = || monitor(vec![ping("a"), ping("b")]).with_notes(path.clone());
+        let read = |monitor: &Monitor, state: State, now: i64| {
+            monitor.inner.lock().unwrap().last_look = 0;
+            for job in monitor.look(now).0 {
+                let mut outcome = Outcome::new(State::Ok, "");
+                if job.entries[0].id == "a" {
+                    outcome = Outcome::new(state, "7 lines");
+                    outcome.certain = true;
+                    outcome.details = vec![crate::state::Detail {
+                        name: "secret line".into(),
+                        state,
+                        message: "secret line".into(),
+                        link: None,
+                        workload: None,
+                    }];
+                }
+                outcome.read_to = Some(now);
+                monitor.finish(job, vec![outcome], Access::Open, now);
+            }
+        };
+        let first = start();
+        assert_eq!(first.read_to("a"), (None, None));
+        read(&first, State::Down, 1_000_000);
+        // Not with every check.
+        first.write_notes(1_000_000).await;
+        assert!(!path.exists());
+        first.write_notes(1_000_000 + NOTE).await;
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("secret line"), "{written}");
+
+        let second = start();
+        assert_eq!(second.read_to("a"), (Some(1_000_000), None));
+        // What nobody has confirmed is still there, however long it was off.
+        read(&second, State::Ok, now());
+        assert_eq!(second.status().overall, State::Down);
+        second.confirm_at("a", 5_000_000);
+        second.write_notes(0).await;
+
+        let third = start();
+        assert_eq!(third.read_to("a").1, Some(5_000_000));
+        assert!(!third.status().entries[0].confirmable);
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(start().read_to("a"), (None, None));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

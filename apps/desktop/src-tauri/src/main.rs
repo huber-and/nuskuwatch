@@ -433,7 +433,8 @@ fn main() {
             if let Ok(config) = &config {
                 secrets.expect_unbound(config.secret_holders());
             }
-            let monitor: Monitoring = Arc::new(Monitor::new(config, secrets));
+            let monitor: Monitoring =
+                Arc::new(Monitor::new(config, secrets).with_notes(folder.join("logs.json")));
             app.manage(Paths { config: path });
             app.manage(monitor.clone());
             let handle = app.handle();

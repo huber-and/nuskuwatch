@@ -251,6 +251,21 @@ pub enum Firing {
     Severity,
 }
 
+/// Replaces the file in one step, so that a crash leaves the old or the new one.
+pub fn write(path: &Path, content: &impl Serialize) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let new = path.with_extension("json.new");
+        let mut file = fs::File::create(&new)?;
+        file.write_all(&serde_json::to_vec_pretty(content)?)?;
+        file.sync_all()?;
+        fs::rename(new, path)
+    };
+    write().map_err(|error| error.to_string())
+}
+
 impl Config {
     /// Without a file, the configuration is empty.
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -283,19 +298,8 @@ impl Config {
         Ok(config)
     }
 
-    /// Replaces the file in one step, so that a crash leaves the old or the new one.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let write = || -> std::io::Result<()> {
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder)?;
-            }
-            let new = path.with_extension("json.new");
-            let mut file = fs::File::create(&new)?;
-            file.write_all(&serde_json::to_vec_pretty(self)?)?;
-            file.sync_all()?;
-            fs::rename(new, path)
-        };
-        write().map_err(|error| error.to_string())
+        write(path, self)
     }
 
     pub fn validate(&self) -> Result<(), String> {

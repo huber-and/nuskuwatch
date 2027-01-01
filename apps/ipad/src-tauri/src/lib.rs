@@ -190,7 +190,9 @@ pub fn run() {
             if let Ok(config) = &config {
                 choose_language(&config.settings.language);
             }
-            let monitor = Monitor::new(config, Secrets::new(trial.is_some())).without_programs();
+            let monitor = Monitor::new(config, Secrets::new(trial.is_some()))
+                .without_programs()
+                .with_notes(folder.join("logs.json"));
             let monitor: Monitoring = Arc::new(monitor);
             app.manage(Paths { config: path });
             app.manage(monitor.clone());
