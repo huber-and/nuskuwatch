@@ -41,6 +41,8 @@ const BODY: &str = "___LOG_LINE_BODY___";
 const BEFORE: i64 = 55 * 60_000;
 /// How far to look back after a long sleep.
 const DAY: i64 = 24 * 60 * 60_000;
+/// How many lines Grafana fetches for the link. With stack traces, its usual 1000 take longer than it waits.
+const LINKED: usize = 100;
 
 #[derive(Debug, Deserialize)]
 struct Source {
@@ -120,7 +122,9 @@ async fn count_and_judge(
     // The threshold is the user's own. A second look would find the same lines.
     outcome.certain = true;
     outcome.read_to = Some(now);
-    outcome.link = explore(instance, &source.uid, loki, end - length);
+    // Lines that came later must not push out what was found.
+    let until = (state != State::Ok).then_some(end);
+    outcome.link = explore(instance, &source.uid, loki, end - length, until);
     if state != State::Ok {
         outcome.at = (end < now).then_some(end);
         let params = |query: &str| {
@@ -271,13 +275,19 @@ fn formatted(loki: &Loki) -> String {
 }
 
 /// The page of Grafana that shows the lines.
-fn explore(instance: &Grafana, uid: &str, loki: &Loki, start: i64) -> Option<String> {
+fn explore(
+    instance: &Grafana,
+    uid: &str,
+    loki: &Loki,
+    start: i64,
+    until: Option<i64>,
+) -> Option<String> {
     let source = json!({ "type": "loki", "uid": uid });
     let mut pane = json!({
         "datasource": uid,
-        "queries": [{ "refId": "A", "expr": formatted(loki), "datasource": source }],
+        "queries": [{ "refId": "A", "expr": formatted(loki), "datasource": source, "maxLines": LINKED }],
         // A fixed start: what was found may be looked at much later.
-        "range": { "from": (start - BEFORE).to_string(), "to": "now" },
+        "range": { "from": (start - BEFORE).to_string(), "to": until.map_or("now".into(), |it| it.to_string()) },
     });
     if !loki.fields.is_empty() {
         // Grafana shows nothing but the columns named here, so the time and the line are among them.
@@ -454,8 +464,9 @@ mod tests {
 
     #[test]
     fn the_link_carries_the_format() {
-        let panes = |loki: &Loki| -> Value {
-            let link = explore(&instance("https://g.example.com/"), "l-1", loki, NOW).unwrap();
+        let panes = |loki: &Loki, until: Option<i64>| -> Value {
+            let grafana = instance("https://g.example.com/");
+            let link = explore(&grafana, "l-1", loki, NOW, until).unwrap();
             let link = Url::parse(&link).unwrap();
             let (_, panes) = link
                 .query_pairs()
@@ -464,13 +475,16 @@ mod tests {
             serde_json::from_str(&panes).unwrap()
         };
         let mut loki = loki(1, 0);
-        let plain = panes(&loki);
+        let plain = panes(&loki, None);
+        assert_eq!(plain["nusku"]["range"]["to"], "now");
+        assert_eq!(plain["nusku"]["queries"][0]["maxLines"], LINKED);
         assert_eq!(plain["nusku"]["queries"][0]["expr"], loki.query);
         assert!(plain["nusku"].get("panelsState").is_none());
 
         loki.format = " | logfmt | line_format `{{.msg}}`\n".into();
         loki.fields = vec!["pod".into()];
-        let formatted = panes(&loki);
+        let formatted = panes(&loki, Some(NOW + 1));
+        assert_eq!(formatted["nusku"]["range"]["to"], (NOW + 1).to_string());
         assert_eq!(
             formatted["nusku"]["queries"][0]["expr"],
             "{app=\"shop\"} |= \"ERROR\"\n| logfmt | line_format `{{.msg}}`"
