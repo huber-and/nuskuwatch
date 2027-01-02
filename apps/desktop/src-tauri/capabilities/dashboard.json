@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dashboard",
+  "description": "The charts. They show what foreign servers say, so they can only ask for more of it.",
+  "windows": [
+    "dashboard"
+  ],
+  "permissions": [
+    "allow-dashboard",
+    "allow-shown-dashboard"
+  ]
+}

@@ -27,6 +27,9 @@ use crate::config::{Firing, Grafana};
 use crate::lang::t;
 use crate::state::{Detail, Outcome, State};
 
+/// Much more than hundreds of rules or the lines of a log. Otherwise it could fill the memory.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
+
 /// Grafana puts the answer together from all rules, which takes longer than a health page.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -96,7 +99,7 @@ pub async fn get(
     }
     // A redirect would lead to the page for signing in.
     let response = client(false, TIMEOUT)?.get(url).bearer_auth(token).send();
-    let response = response.await.map_err(|error| reason(&error))?;
+    let mut response = response.await.map_err(|error| reason(&error))?;
     let status = response.status().as_u16();
     let refused = match status {
         300..=399 | 401 => t(
@@ -112,9 +115,19 @@ pub async fn get(
     if !refused.is_empty() {
         return Err(refused.into());
     }
-    let body = response.bytes().await.map_err(|error| reason(&error))?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| reason(&error))? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Err(t(
+                "Die Antwort von Grafana ist zu groß",
+                "The answer of Grafana is too large",
+            )
+            .into());
+        }
+        body.extend_from_slice(&chunk);
+    }
     match status {
-        200 => Ok(body.into()),
+        200 => Ok(body),
         // Such as a mistake in the query.
         400 => {
             let text = String::from_utf8_lossy(&body);
@@ -364,6 +377,13 @@ mod tests {
     fn stays_calm_about_unknown_answers() {
         assert_eq!(rules_in(b"{}").unwrap(), []);
         assert!(rules_in(b"<html>").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_is_refused() {
+        let (url, _requests) = serve(vec![("200 OK", "x".repeat(MAX_ANSWER + 1))]);
+        let answer = get(&instance(&url), Some("a"), "/", &[]).await;
+        assert!(answer.unwrap_err().contains("too large"));
     }
 
     #[tokio::test]

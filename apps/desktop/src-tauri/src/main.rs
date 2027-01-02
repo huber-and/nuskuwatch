@@ -391,6 +391,10 @@ fn trial_folder() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 fn main() {
     nuskuwatch_core::prepare();
 
@@ -466,10 +470,7 @@ fn main() {
             let first_start = matches!(&config, Ok(config) if config.entries.is_empty());
             let broken = config.is_err();
 
-            let mut secrets = Secrets::new(trial.is_some());
-            if let Ok(config) = &config {
-                secrets.expect_unbound(config.secret_holders());
-            }
+            let secrets = Secrets::new(trial.is_some());
             let monitor: Monitoring =
                 Arc::new(Monitor::new(config, secrets).with_notes(folder.join("logs.json")));
             app.manage(Paths { config: path });
@@ -491,7 +492,7 @@ fn main() {
             ));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while starting NuskuWatch");
     app.run(|_app, event| {
         // Opened again, such as from Spotlight. The icon may be hidden for lack of space.
@@ -507,4 +508,55 @@ fn main() {
             api.prevent_exit();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+    use tauri::WebviewWindowBuilder;
+
+    /// Nothing answers here, so a command that is allowed is not found.
+    #[test]
+    fn a_page_can_only_call_what_it_needs() {
+        let app = mock_builder().build(super::context()).unwrap();
+        let address = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        for (page, command, allowed) in [
+            ("popover", "open_link", true),
+            ("popover", "save_config", false),
+            ("popover", "kube_contexts", false),
+            ("popover", "pairing", false),
+            ("dashboard", "dashboard", true),
+            ("dashboard", "status", true),
+            ("dashboard", "save_config", false),
+            ("dashboard", "open_log", false),
+            ("settings", "save_config", true),
+            ("settings", "kube_contexts", true),
+        ] {
+            let window = tauri::Manager::get_webview_window(&app, page).unwrap_or_else(|| {
+                let window = WebviewWindowBuilder::new(&app, page, Default::default());
+                window.build().unwrap()
+            });
+            let request = InvokeRequest {
+                cmd: command.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: address.parse().unwrap(),
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.into(),
+            };
+            let error = get_ipc_response(&window, request).unwrap_err().to_string();
+            assert_eq!(
+                error.contains("not found"),
+                allowed,
+                "{page} {command}: {error}"
+            );
+        }
+    }
 }

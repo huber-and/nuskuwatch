@@ -23,6 +23,7 @@
 
 use std::future::Future;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ use aws_lc_rs::{hmac, rand};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::timeout;
 
 use crate::lang::t;
@@ -153,6 +154,9 @@ async fn line(stream: &mut TcpStream) -> std::io::Result<String> {
     BufReader::new(stream.take(LONGEST))
         .read_line(&mut line)
         .await?;
+    if line.len() as u64 >= LONGEST {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     Ok(line.trim_end().into())
 }
 
@@ -167,8 +171,8 @@ where
     F: Future<Output = Result<Reply, String>> + Send + 'static,
 {
     let shared = Arc::new((key(code)?, hear, refused));
-    let mut calls = JoinSet::new();
-    let mut open: Vec<IpAddr> = Vec::new();
+    let mut tasks = JoinSet::new();
+    let mut calls: Vec<Call> = Vec::new();
     loop {
         let Ok((stream, from)) = listener.accept().await else {
             // Such as too many open files.
@@ -176,30 +180,42 @@ where
             continue;
         };
         let from = from.ip();
-        while let Some(done) = calls.try_join_next() {
-            if let Ok(done) = done {
-                let place = open.iter().position(|it| *it == done);
-                place.map(|it| open.swap_remove(it));
-            }
+        while tasks.try_join_next().is_some() {}
+        // Whoever has shown to know the code is not in the way any more.
+        calls.retain(|it| !it.task.is_finished() && !it.known.load(Ordering::Relaxed));
+        // The board has shown it within a moment. So the oldest one is the one that only wants to be in the way.
+        let same = calls.iter().filter(|it| it.from == from).count();
+        let oldest = if same >= CALLS_FROM_ONE {
+            calls.iter().position(|it| it.from == from)
+        } else {
+            (calls.len() >= CALLS).then_some(0)
+        };
+        if let Some(oldest) = oldest {
+            calls.remove(oldest).task.abort();
         }
-        let same = open.iter().filter(|it| **it == from).count();
-        if open.len() >= CALLS || same >= CALLS_FROM_ONE {
-            continue;
-        }
-        open.push(from);
-        let shared = shared.clone();
-        calls.spawn(async move {
+        let known = Arc::new(AtomicBool::new(false));
+        let (shared, shown) = (shared.clone(), known.clone());
+        let task = tasks.spawn(async move {
             let (key, hear, refused) = &*shared;
             // Whoever breaks off gets nothing.
-            let _ = answer(stream, key, hear, refused).await;
-            from
+            let _ = answer(stream, key, &shown, hear, refused).await;
         });
+        calls.push(Call { from, known, task });
     }
+}
+
+/// Somebody who has called.
+struct Call {
+    from: IpAddr,
+    /// Whether it has shown that it knows the code.
+    known: Arc<AtomicBool>,
+    task: AbortHandle,
 }
 
 async fn answer<F: Future<Output = Result<Reply, String>>>(
     mut stream: TcpStream,
     code: &hmac::Key,
+    known: &AtomicBool,
     hear: &impl Fn(Message) -> F,
     refused: &impl Fn(String),
 ) -> std::io::Result<()> {
@@ -231,6 +247,7 @@ async fn answer<F: Future<Output = Result<Reply, String>>>(
             REFUSED.into()
         }
         Some(text) => {
+            known.store(true, Ordering::Relaxed);
             let reply = match serde_json::from_str(&text) {
                 Ok(message) => hear(message).await,
                 Err(_) => Err(other_version()),
@@ -238,7 +255,10 @@ async fn answer<F: Future<Output = Result<Reply, String>>>(
             if let Err(error) = &reply {
                 refused(error.clone());
             }
-            let reply = serde_json::to_string(&reply)?;
+            let mut reply = serde_json::to_string(&reply)?;
+            if !fits(&reply) {
+                reply = serde_json::to_string(&Err::<Reply, _>(too_long()))?;
+            }
             seal(&once_key(code, &call, "answer"), reply)
         }
     };
@@ -247,6 +267,19 @@ async fn answer<F: Future<Output = Result<Reply, String>>>(
         stream.shutdown().await
     })
     .await?
+}
+
+/// Sealed, it is twice as long. Something else is in the line too.
+fn fits(text: &str) -> bool {
+    2 * text.len() as u64 + 1024 < LONGEST
+}
+
+fn too_long() -> String {
+    t(
+        "Die beiden Geräte haben sich zu viel zu sagen. Vielleicht meldet ein Server sehr viel auf einmal.",
+        "The two devices have too much to tell. Maybe a server reports a lot at once.",
+    )
+    .into()
 }
 
 pub fn other_version() -> String {
@@ -263,6 +296,10 @@ pub async fn ask(host: &str, code: &str, message: &Message) -> Result<Reply, Str
 
 async fn ask_at(host: &str, port: u16, code: &str, message: &Message) -> Result<Reply, String> {
     let key = key(code)?;
+    let message = serde_json::to_string(message).map_err(|error| error.to_string())?;
+    if !fits(&message) {
+        return Err(too_long());
+    }
     let asked = timeout(PATIENCE, async {
         let mut stream = TcpStream::connect((host, port)).await?;
         let greeting = line(&mut stream).await?;
@@ -275,10 +312,7 @@ async fn ask_at(host: &str, port: u16, code: &str, message: &Message) -> Result<
         };
         let own = number()?;
         let call = format!("{other} {own}");
-        let sealed = seal(
-            &once_key(&key, &call, "ask"),
-            serde_json::to_string(message)?,
-        );
+        let sealed = seal(&once_key(&key, &call, "ask"), message);
         stream
             .write_all(format!("{own} {sealed}\n").as_bytes())
             .await?;
@@ -384,13 +418,23 @@ mod tests {
         let code = new_code();
         let (port, _) = computer(code.clone()).await;
         let mut silent = Vec::new();
-        for _ in 0..CALLS_FROM_ONE - 1 {
+        for _ in 0..3 * CALLS_FROM_ONE {
             silent.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
         }
         let message = Message::Report(Report::default());
         let asked = ask_at("127.0.0.1", port, &code, &message);
         let asked = timeout(Duration::from_secs(1), asked).await;
         assert!(asked.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn too_much_is_no_wrong_code() {
+        let code = new_code();
+        let (port, _) = computer(code.clone()).await;
+        let id = "x".repeat(LONGEST as usize / 2);
+        let message = Message::Open(Request::Link { id });
+        let asked = ask_at("127.0.0.1", port, &code, &message).await;
+        assert_eq!(asked, Err(too_long()));
     }
 
     #[tokio::test]

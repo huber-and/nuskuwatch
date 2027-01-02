@@ -19,6 +19,8 @@ and the clusters the user can reach.
 back to the pages. A secret is stored under the server it was entered for: if the address changes to another one, in the settings or
 in the file, it is not sent there.
 
+**Pages.** Each page may only call what it needs. Those that show foreign content cannot change the configuration or name programs.
+
 **Foreign content.** The pages show messages of servers, clusters and Grafana. None of it may run as code. The content security policy
 only allows scripts of the app itself.
 
@@ -28,12 +30,16 @@ tokens only go to the server they were entered for, whatever the file says.
 **Processes.** `kubectl`, `ping` and NabuEdit are started directly, without a shell. Hosts, contexts and names are passed as
 single arguments. `kubectl` is only used to read. Any other use is a security issue.
 
-**NuskuBoard.** Only if the user allows it, NuskuWatch listens on port 47631. NuskuBoard tells what its checks found, and both exchange their
-entries. To open a page, NuskuBoard names an entry, and NuskuWatch opens the address from its own configuration, or one that a check found on
-the Grafana of that entry. Without the code, a caller can only be turned away; a few at a time, so that it does not keep the board out. Everything is encrypted
-(AES-256-GCM) with keys for one call, made from a code of 80 random bits and numbers that are used once. The code stays in the keychains.
-Secrets and the paths of programs are never exchanged. Whoever has the code can change the entries of both devices. Any way to do so, to
-read along or to open something without it is a security issue.
+**NuskuBoard.** Only if the user allows it, NuskuWatch listens on port 47631, on all networks the computer is in. NuskuBoard tells what
+its checks found, and both exchange their entries. Everything is encrypted (AES-256-GCM) with keys for one call, made from a code of 80
+random bits and numbers that are used once. The code stays in the keychains. Secrets and the paths of programs are never exchanged.
+
+Without the code, nobody can read along, change or open anything. Any way to do so is a security issue. Whoever is in the same network can
+still see that NuskuWatch listens, cause a message that a call was refused, and disturb the connection with many calls. NuskuWatch then
+checks by itself.
+
+Whoever has the code is trusted with the entries of both devices. That includes opening a page of the web on the computer, and having it
+check any address or read from any cluster it can reach. If a device gets lost, choose *New code*.
 
 **Certificates.** The TLS check also reads certificates that are not trusted, to say what is wrong with them. No data is sent over
 that connection. The same goes for the look whether a cluster answers at all. All other connections check the certificate.

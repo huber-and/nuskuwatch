@@ -151,6 +151,21 @@ pub enum Log {
     },
 }
 
+impl Log {
+    fn validate(&self) -> Result<(), String> {
+        let (Self::File { path: text } | Self::Workload { workload: text, .. }) = self;
+        let foreign = |c: char| c == '/' || c == '\\';
+        // NabuEdit would take it for an option. And Windows would sign in to the server of such a path, whoever that is.
+        if text.starts_with('-') || text.chars().take(2).filter(|c| foreign(*c)).count() == 2 {
+            return Err(t(
+                format!("„{text}“ geht nicht als Log"),
+                format!("\"{text}\" is not possible as a log"),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Check {
@@ -323,7 +338,7 @@ impl Config {
         for instance in &self.grafana {
             named(&instance.name, &instance.name)?;
             web_address(&instance.url).map_err(|error| format!("{}: {error}", instance.name))?;
-            unique(&mut ids, format!("grafana:{}", instance.id))?;
+            unique(&mut ids, "grafana", &instance.id)?;
         }
         if self.settings.interval < MIN_INTERVAL || self.settings.failures == 0 {
             return Err(t(
@@ -336,7 +351,7 @@ impl Config {
         }
         for entry in &self.entries {
             named(&entry.name, &entry.name)?;
-            unique(&mut ids, format!("check:{}", entry.id))?;
+            unique(&mut ids, "check", &entry.id)?;
             entry
                 .validate(&self.grafana)
                 .map_err(|error| format!("{}: {error}", entry.name))?;
@@ -413,6 +428,9 @@ impl Entry {
         }
         if !self.dashboard.is_empty() {
             dashboard::address(&self.dashboard, instances)?;
+        }
+        if let Some(log) = &self.log {
+            log.validate()?;
         }
         match &self.check {
             Check::Http(http) => {
@@ -502,11 +520,14 @@ fn named(name: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn unique(ids: &mut HashSet<String>, id: String) -> Result<(), String> {
-    if id.ends_with(':') || !ids.insert(id.clone()) {
+fn unique(ids: &mut HashSet<String>, kind: &str, id: &str) -> Result<(), String> {
+    // It is part of the name of a secret. With a space it could look like that of another one.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+    let holder = format!("{kind}:{id}");
+    if id.is_empty() || !id.chars().all(plain) || !ids.insert(holder.clone()) {
         return Err(t(
-            format!("Die Kennung {id} fehlt oder ist doppelt"),
-            format!("The id {id} is missing or used twice"),
+            format!("Die Kennung {holder} fehlt, ist doppelt oder enthält andere Zeichen als Buchstaben, Ziffern, - und _"),
+            format!("The id {holder} is missing, used twice or has other characters than letters, digits, - and _"),
         ));
     }
     Ok(())
@@ -652,6 +673,21 @@ pub mod tests {
         let check = json!({ "type": "ping", "host": "a" });
         let twice = config(vec![entry("a", check.clone()), entry("a", check)]);
         assert!(twice.validate().is_err());
+    }
+
+    #[test]
+    fn refuses_what_could_reach_more_than_it_says() {
+        let check = json!({ "type": "ping", "host": "a" });
+        // Like the name under which the secret of "g" is stored.
+        for id in ["", "g https://g.example.com", "a:b"] {
+            let named = config(vec![entry(id, check.clone())]);
+            assert!(named.validate().is_err(), "{id}");
+        }
+        for path in ["\\\\evil\\share\\a.log", "//evil/a", "/\\evil/a", "--goto"] {
+            let mut entry = entry("a", check.clone());
+            entry.log = Some(Log::File { path: path.into() });
+            assert!(config(vec![entry]).validate().is_err(), "{path}");
+        }
     }
 
     #[test]

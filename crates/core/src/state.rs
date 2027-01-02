@@ -79,6 +79,17 @@ pub struct Outcome {
     pub read_to: Option<i64>,
 }
 
+const DETAILS: usize = 100;
+const MESSAGE: usize = 300;
+const LINK: usize = 8_000;
+
+fn shorten(text: &mut String, length: usize) {
+    if let Some((end, _)) = text.char_indices().nth(length) {
+        text.truncate(end);
+        text.push('…');
+    }
+}
+
 impl Outcome {
     pub fn new(state: State, message: impl Into<String>) -> Self {
         Self {
@@ -91,6 +102,25 @@ impl Outcome {
             link: None,
             read_to: None,
         }
+    }
+
+    /// What a server says may be endless. All of it goes to the pages and to the other device.
+    pub fn limited(mut self) -> Self {
+        if self.details.len() > DETAILS {
+            // The worst ones stay.
+            self.details
+                .sort_by_key(|it| std::cmp::Reverse(it.state.weight()));
+            self.details.truncate(DETAILS);
+        }
+        shorten(&mut self.message, MESSAGE);
+        for detail in &mut self.details {
+            shorten(&mut detail.name, MESSAGE);
+            shorten(&mut detail.message, MESSAGE);
+            detail.link.take_if(|it| it.len() > LINK);
+            detail.workload.take_if(|it| it.len() > MESSAGE);
+        }
+        self.link.take_if(|it| it.len() > LINK);
+        self
     }
 
     pub fn latency(mut self, latency: std::time::Duration) -> Self {
@@ -230,6 +260,26 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endless_answer_is_cut_and_the_worst_stays() {
+        let detail = |state, length: usize| Detail {
+            name: "ü".repeat(length),
+            state,
+            message: String::new(),
+            link: Some("x".repeat(length)),
+            workload: None,
+        };
+        let mut outcome = Outcome::new(State::Down, "x".repeat(1_000));
+        outcome.details = vec![detail(State::Ok, 1); 200];
+        outcome.details.push(detail(State::Down, 10_000));
+        let outcome = outcome.limited();
+        assert_eq!(outcome.message.chars().count(), MESSAGE + 1);
+        assert_eq!(outcome.details.len(), DETAILS);
+        let first = &outcome.details[0];
+        assert_eq!((first.state, &first.link), (State::Down, &None));
+        assert_eq!(first.name.chars().count(), MESSAGE + 1);
+    }
 
     #[test]
     fn what_another_device_saw_is_announced_once() {

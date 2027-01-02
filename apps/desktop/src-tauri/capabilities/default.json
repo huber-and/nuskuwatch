@@ -1,10 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The pages listen for the status and call the app's own commands. Everything else happens in the backend.",
-  "windows": ["popover", "settings", "dashboard"],
+  "description": "What every page needs: it listens for the status and knows the language.",
+  "windows": [
+    "popover",
+    "settings",
+    "dashboard"
+  ],
   "permissions": [
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "allow-language",
+    "allow-status"
   ]
 }

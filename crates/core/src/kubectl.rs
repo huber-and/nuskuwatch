@@ -134,8 +134,10 @@ impl Kubectl {
     }
 
     fn command(&self, args: &[String]) -> Result<Command, String> {
-        let mut folders: Vec<PathBuf> =
-            env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+        let mut folders: Vec<PathBuf> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            // An empty one would be the folder the app was started in, and anybody may have put a program there.
+            .filter(|it| it.is_absolute())
+            .collect();
         if cfg!(unix) {
             folders.extend(USUAL_FOLDERS.map(expand_home));
         }

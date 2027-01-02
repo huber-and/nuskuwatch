@@ -29,8 +29,8 @@ use crate::monitor::{blocking, Monitor};
 use crate::secrets::{self, Secrets};
 use crate::state::Outcome;
 
-/// How many configurations are kept that were replaced by the other device.
-const KEPT: usize = 20;
+/// How many configurations are kept that were replaced by the other device, and for how many days.
+const KEPT: usize = 10;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,13 +134,33 @@ fn set_aside(path: &Path) -> std::io::Result<()> {
     }
     let folder = path.with_file_name("before-sync");
     std::fs::create_dir_all(&folder)?;
-    std::fs::copy(path, folder.join(format!("config-{}.json", log::stamp())))?;
+    let copy = folder.join(format!("config-{}.json", log::stamp()));
+    // Of several within a second, the first one is the old one.
+    if !copy.exists() {
+        std::fs::copy(path, copy)?;
+    }
     let files = std::fs::read_dir(&folder)?.flatten().map(|it| it.path());
-    let mut files: Vec<_> = files.collect();
+    superfluous(files.collect())
+        .iter()
+        .try_for_each(std::fs::remove_file)
+}
+
+/// Stay: the last ones, and the first one of each of the last days. So many changes at once push out nothing older.
+fn superfluous(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
     // The names tell the time.
     files.sort();
-    let old = files.len().saturating_sub(KEPT);
-    files[..old].iter().try_for_each(std::fs::remove_file)
+    let day = |file: &PathBuf| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        name.chars()
+            .take("config-2027-01-01".len())
+            .collect::<String>()
+    };
+    let mut firsts = files.clone();
+    firsts.dedup_by_key(|it| day(it));
+    let firsts = firsts.split_off(firsts.len().saturating_sub(KEPT));
+    files.truncate(files.len().saturating_sub(KEPT));
+    files.retain(|it| !firsts.contains(it));
+    files
 }
 
 /// Takes over the configuration of another device, also instead of one that cannot be read. It brings no secrets.
@@ -317,6 +337,21 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(Config::load(&kept[0]).unwrap().grafana[0].url, server);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn many_changes_at_once_do_not_push_out_the_old_configurations() {
+        let file = |day: u32, second: u32| {
+            PathBuf::from(format!("config-2027-01-{day:02}T10-00-{second:02}Z.json"))
+        };
+        let quiet = (1..=12).map(|day| file(day, 0));
+        let files: Vec<_> = quiet
+            .chain((1..=50).map(|second| file(12, second)))
+            .collect();
+        let gone = superfluous(files.clone());
+        let left: Vec<_> = files.iter().filter(|it| !gone.contains(it)).collect();
+        assert_eq!(left.len(), 2 * KEPT);
+        assert_eq!((left[0], left[9]), (&file(3, 0), &file(12, 0)));
     }
 
     #[test]

@@ -34,8 +34,6 @@ pub struct Secrets {
     known: Mutex<HashMap<String, Lookup>>,
     /// Held while the system asks the user, so that it asks one question at a time. What is known can still be read.
     asking: Mutex<()>,
-    /// Holders whose secret may still be stored without its server, as before 0.1.0, with the server it was meant for.
-    unbound: BTreeMap<String, String>,
     /// For trying things out without the keychain.
     in_memory: bool,
 }
@@ -58,31 +56,12 @@ fn entry(account: &str) -> Result<Entry, Error> {
     Cred::build(SERVICE, account, policy, None, false)
 }
 
-/// Moves a secret to the name that holds its server.
-fn bind(holder: &str, account: &str) -> Result<Option<String>, Error> {
-    let old = entry(holder)?;
-    let secret = match old.get_password() {
-        Ok(secret) => secret,
-        Err(Error::NoEntry) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    entry(account)?.set_password(&secret)?;
-    if let Err(error) = old.delete_credential() {
-        crate::log::note(&error.to_string());
-    }
-    Ok(Some(secret))
-}
-
 impl Secrets {
     pub fn new(in_memory: bool) -> Self {
         Self {
             in_memory,
             ..Self::default()
         }
-    }
-
-    pub fn expect_unbound(&mut self, holders: BTreeMap<String, String>) {
-        self.unbound = holders;
     }
 
     fn known(&self, account: &str) -> Option<Lookup> {
@@ -105,9 +84,6 @@ impl Secrets {
         } else {
             match entry(&account).and_then(|entry| entry.get_password()) {
                 Ok(secret) => Ok(Some(secret)),
-                Err(Error::NoEntry) if self.unbound.get(holder).is_some_and(|it| it == server) => {
-                    bind(holder, &account).map_err(|error| error.to_string())
-                }
                 Err(Error::NoEntry) => Ok(None),
                 Err(error) => Err(error.to_string()),
             }

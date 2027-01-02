@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "The only page that changes the configuration, names programs and sees the code for NuskuBoard.",
+  "windows": [
+    "settings"
+  ],
+  "permissions": [
+    "allow-load-config",
+    "allow-reload-config",
+    "allow-save-config",
+    "allow-set-autostart",
+    "allow-try-entry",
+    "allow-kube-contexts",
+    "allow-kube-namespaces",
+    "allow-kube-workloads",
+    "allow-updates",
+    "allow-check-updates",
+    "allow-install-update",
+    "allow-pairing",
+    "allow-renew-pairing"
+  ]
+}

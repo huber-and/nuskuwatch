@@ -624,12 +624,19 @@ fn escape(value: &str) -> String {
     escaped
 }
 
+/// Of an expression. Much more than Grafana takes.
+const EXPRESSION: usize = 256 * 1024;
+
 /// Fills in `$name`, `${name}`, `${name:format}` and `[[name]]`. What is not known stays.
 fn fill(text: &str, value: &dyn Fn(&str) -> Option<String>) -> String {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut filled = String::new();
     let mut rest = text;
     while let Some(at) = rest.find(['$', '[']) {
+        // A long value that is used again and again would grow without end.
+        if filled.len() > EXPRESSION {
+            return filled;
+        }
         filled.push_str(&rest[..at]);
         rest = &rest[at..];
         let braces = |open: &str, close: &str| {

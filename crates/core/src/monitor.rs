@@ -50,6 +50,8 @@ const SOON: i64 = 30_000;
 const QUIET: i64 = 20_000;
 /// How long the reason counts why the board was turned away. It tries again sooner.
 const REFUSAL: i64 = 60_000;
+/// The log names the same reason again after that.
+const REFUSAL_NOTED: i64 = 600_000;
 /// Clocks that differ less are taken as the same.
 pub const SLACK: i64 = 2_000;
 
@@ -93,6 +95,8 @@ struct Inner {
     line: Option<Line>,
     /// Why the board was turned away, and when.
     refused: Option<(String, i64)>,
+    /// What the log says about that already, and since when.
+    refusals: HashMap<String, i64>,
     adopted: Option<i64>,
     /// Logs that the user has seen here, and when. NuskuBoard may not know yet.
     confirmed: HashMap<String, i64>,
@@ -383,10 +387,15 @@ impl Monitor {
     /// Why the other device was turned away.
     pub fn note_refusal(&self, why: String) {
         let mut inner = self.inner.lock().unwrap();
-        if inner.refused.as_ref().is_none_or(|(it, _)| *it != why) {
+        let now = now();
+        // Anybody in the network can cause it, and the file is small.
+        let recent = |at: &i64| (now - at).abs() < REFUSAL_NOTED;
+        inner.refusals.retain(|_, at| recent(at));
+        if !inner.refusals.contains_key(&why) {
             log::note(&format!("a call was refused: {why}"));
+            inner.refusals.insert(why.clone(), now);
         }
-        inner.refused = Some((why, now()));
+        inner.refused = Some((why, now));
     }
 
     pub fn note_adopted(&self) {
@@ -507,12 +516,15 @@ impl Monitor {
             // Nothing else may tell that the other device is silent.
             let current = self.inner.lock().unwrap().line(now());
             if line != current {
-                let text = match &current {
-                    None => "not set up".into(),
-                    Some(it) if it.connected => "connected".into(),
-                    Some(it) => format!("broken {}", it.problem.as_deref().unwrap_or_default()),
-                };
-                log::note(&format!("line to the other device: {text}"));
+                let connected = |line: &Option<Line>| line.as_ref().map(|it| it.connected);
+                if connected(&line) != connected(&current) {
+                    let text = match connected(&current) {
+                        None => "not set up",
+                        Some(true) => "connected",
+                        Some(false) => "broken",
+                    };
+                    log::note(&format!("line to the other device: {text}"));
+                }
                 line = current;
                 publish();
             }
@@ -623,6 +635,7 @@ impl Monitor {
         let mut unconfirmed = false;
         let mut interval = u64::MAX;
         for (entry, outcome) in job.entries.into_iter().zip(outcomes) {
+            let outcome = outcome.limited();
             interval = interval.min(entry.interval.unwrap_or(general));
             let name = entry.title();
             let outcome = match outcome.read_to {

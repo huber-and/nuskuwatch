@@ -217,6 +217,6 @@ impl Monitor {
         let (mut outcomes, _) = self
             .ask(std::slice::from_ref(&entry), &context, false)
             .await;
-        outcomes.remove(0)
+        outcomes.remove(0).limited()
     }
 }

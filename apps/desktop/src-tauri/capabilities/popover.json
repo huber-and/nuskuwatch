@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popover",
+  "description": "The list. It shows what foreign servers say, so it cannot change the configuration or name programs.",
+  "windows": [
+    "popover"
+  ],
+  "permissions": [
+    "allow-check-now",
+    "allow-confirm",
+    "allow-mute",
+    "allow-open-link",
+    "allow-open-log",
+    "allow-log-problem",
+    "allow-show-settings",
+    "allow-show-dashboard",
+    "allow-hide-popover",
+    "allow-resize-popover",
+    "allow-updates",
+    "allow-allow-updates",
+    "allow-install-update"
+  ]
+}
