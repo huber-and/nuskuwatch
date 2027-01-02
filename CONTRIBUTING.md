@@ -29,6 +29,7 @@ cargo test
 
 The tests need neither a network nor a cluster.
 
+* If a test says that something has changed for the pages or that the format has changed, its comment says what to do: both apps and the pages have to agree.
 * New behaviour comes with a test. Comments say *why*, not *what*.
 * Every source file begins with the Apache 2.0 licence header.
 * Texts of the interface exist in English and German.

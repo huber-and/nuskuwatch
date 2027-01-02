@@ -90,6 +90,7 @@ agree, and only if its signature is valid. The app then starts again.
 - **Ping:** many servers do not answer it although they work.
 - Each Grafana instance and each namespace is asked once per interval, however many entries use it.
 - The configuration is `config.json` in the app's config folder. It holds no secrets and can be shared. If it is damaged, NuskuWatch says so and does not overwrite it.
+- What went wrong inside the app is in `nuskuwatch.log` in the same folder, or `nuskuboard.log` on the iPad. It is a small file without secrets and log lines, and the general settings show where it is.
 - There is no telemetry. The app only contacts what you enter, and GitHub if you let it look for new versions.
 
 ## NuskuBoard for the iPad
@@ -122,11 +123,13 @@ Both have to be in the same network, and a firewall has to let NuskuWatch accept
   checks by itself until the board is back. It always checks workloads of Kubernetes by itself. The list says at the bottom who checks, and the symbol of the other device at the top of both apps whether they are connected.
 - **Seen** and *Check now* work on both.
 - **Both have the same entries, Grafana instances, interval, failures and time for log findings.** A change on one device reaches the other one. If both were changed meanwhile, or when they are
-  connected for the first time, the board wins, and NuskuWatch keeps its old configuration as `config.before-sync.json`. A board without entries takes those of NuskuWatch.
+  connected for the first time, the board wins, and a new board without entries takes those of NuskuWatch. Whenever a device takes over the configuration of the other one, it keeps its old one in the folder `before-sync`, the last 20 of them; the general settings say when that was.
   Tokens and passwords do not travel. Enter them on both devices.
 - **Pages open on the computer:** the button with the screen opens the page of a problem, or the dashboard behind the charts, in the browser there.
 
-Update both apps together.
+One NuskuWatch belongs to one NuskuBoard. *New code* in NuskuWatch makes room for another one.
+
+Update both apps together. If their versions do not fit, both say so and each goes on by itself.
 
 ### Installation
 
@@ -163,7 +166,7 @@ cargo test            # after npm run build
 npm run tauri build   # installers
 ```
 
-To release, set the version in `package.json` and `src-tauri/Cargo.toml` of `apps/desktop`, renew both lock files, and push a tag such as `v0.1.0`.
+To release, set the version in `package.json` and `src-tauri/Cargo.toml` of both `apps/desktop` and `apps/ipad`, renew both lock files, and push a tag such as `v0.1.0`.
 GitHub Actions attaches the installers to a draft release. Publishing the draft offers it to the installed apps. Updates are signed: the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key is in `apps/desktop/src-tauri/tauri.conf.json`. Without the same private key, installed
 apps accept no further updates. A build without a public key does not look for any.

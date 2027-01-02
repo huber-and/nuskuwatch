@@ -15,6 +15,9 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RUST: 1.100.1
+
 jobs:
   page:
     runs-on: ubuntu-latest
@@ -42,9 +45,10 @@ jobs:
           node-version: lts/*
           cache: npm
       - name: Install Rust
+        shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal --component rustfmt --component clippy
+          rustup default "$RUST"
       - run: npm ci
       # The backend embeds the built page.
       - run: npm run build
@@ -54,3 +58,9 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+      # Parts of the code are only for the iPad. A signed app needs a developer account.
+      - name: Check NuskuBoard for the iPad
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo clippy --locked --package nuskuboard --target aarch64-apple-ios -- -D warnings

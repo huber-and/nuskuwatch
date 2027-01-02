@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+# The same for a tag as in the tests before.
+env:
+  RUST: 1.100.1
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -49,15 +53,16 @@ jobs:
           node-version: lts/*
           cache: npm
       - name: Install Rust
+        shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
       - name: Add macOS targets
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: npm ci
       # Processes and paths depend on the system, so they are tested on each of them.
-      - run: npm run build && cargo test --package nuskuwatch-core --package nuskuwatch
+      - run: npm run build && cargo test --locked --package nuskuwatch-core --package nuskuwatch
         shell: bash
       - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
@@ -67,6 +72,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         with:
           projectPath: apps/desktop
+          # It only looks for the CLI there and would install the newest one.
+          tauriScript: npm run tauri
           # Without a tag name the action neither creates nor changes a release.
           tagName: ${{ github.ref_type == 'tag' && 'v__VERSION__' || '' }}
           uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}

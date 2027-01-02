@@ -23,11 +23,12 @@ import { readFileSync } from 'node:fs';
 
 const [tag] = process.argv.slice(2);
 const read = (path) => readFileSync(path, 'utf8');
-const versions = {
-  'apps/desktop/package.json': JSON.parse(read('apps/desktop/package.json')).version,
-  'package-lock.json': JSON.parse(read('package-lock.json')).packages['apps/desktop'].version,
-  'apps/desktop/src-tauri/Cargo.toml': /^version = "(.+)"$/m.exec(read('apps/desktop/src-tauri/Cargo.toml'))?.[1],
-  'Cargo.lock': /name = "nuskuwatch"\r?\nversion = "(.+)"/.exec(read('Cargo.lock'))?.[1],
-};
-const wrong = Object.entries(versions).filter(([, version]) => tag !== `v${version}`);
+// Both apps belong together, so they have the same.
+const versions = [['apps/desktop', 'nuskuwatch'], ['apps/ipad', 'nuskuboard']].flatMap(([app, crate]) => [
+  [`${app}/package.json`, JSON.parse(read(`${app}/package.json`)).version],
+  [`package-lock.json: ${app}`, JSON.parse(read('package-lock.json')).packages[app].version],
+  [`${app}/src-tauri/Cargo.toml`, /^version = "(.+)"$/m.exec(read(`${app}/src-tauri/Cargo.toml`))?.[1]],
+  [`Cargo.lock: ${crate}`, new RegExp(`name = "${crate}"\\r?\\nversion = "(.+)"`).exec(read('Cargo.lock'))?.[1]],
+]);
+const wrong = versions.filter(([, version]) => tag !== `v${version}`);
 if (wrong.length) throw new Error(`tag ${tag} does not match ${wrong.map(([file, version]) => `${file} (${version})`).join(', ')}`);
