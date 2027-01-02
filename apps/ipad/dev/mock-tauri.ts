@@ -81,26 +81,40 @@ export const mock = {
       { id: 'd', name: 'Konsole', group: 'Test', symbol: 'terminal-2', paused: true, link: '', check: { type: 'tcp', host: 'test.example.com', port: 443 } },
     ],
   } as Config,
+  problem: null as string | null,
   secrets: [] as string[],
+  adopted: null as number | null,
+  /** The other device has changed something. */
+  async changeOutside(change: (config: Config) => Partial<Config>): Promise<void> {
+    mock.config = structuredClone({ ...mock.config, ...change(mock.config) });
+    await emit('config');
+  },
   async show(status: Partial<Status>): Promise<void> {
     mock.status = { ...mock.status, ...status };
     await emit('status', mock.status);
   },
 };
 
+/** As in the real backend, the pages hear of it before the answer, and nobody shares an object with them. */
+function store(config: Config): void {
+  mock.config = structuredClone(config);
+  void emit('config');
+}
+
 const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] } = {
   language: () => mock.language,
   status: () => mock.status,
   check_now: () => undefined,
   confirm: () => undefined,
-  load_config: () => ({ config: mock.config, path: 'config.json', problem: null, secrets: mock.secrets }),
+  load_config: () => ({ config: structuredClone(mock.config), path: 'config.json', log: 'nuskuboard.log', version: '0.1.0', adopted: mock.adopted, problem: mock.problem, secrets: mock.secrets }),
   reload_config: () => undefined,
-  save_config: ({ config }) => {
+  save_config: ({ config, secrets }) => {
     if (mock.refusal) throw mock.refusal;
-    mock.config = config;
+    store(config);
+    mock.secrets = [...mock.secrets, ...Object.keys(secrets)];
   },
   import_config: ({ text }) => {
-    mock.config = JSON.parse(text) as Config;
+    store(JSON.parse(text) as Config);
   },
   try_entry: () => mock.status.entries[0]!.outcome!,
   keep_awake: () => undefined,

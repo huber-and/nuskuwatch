@@ -16,6 +16,7 @@
  * @author Andreas Huber
  */
 
+import { t } from '../core/i18n';
 import type { Entry } from '../platform/backend';
 
 /** A system with its checks, or a single check without one. */
@@ -59,13 +60,32 @@ export function moved<T>(items: readonly T[], from: number, to: number): T[] {
   return copy;
 }
 
+/** Moves one of the items up or down. It may be gone by now, or at the end already. */
+export function shifted<T>(items: readonly T[], is: (item: T) => boolean, step: number): T[] {
+  const from = items.findIndex(is);
+  const to = from + step;
+  return from < 0 || to < 0 || to >= items.length ? [...items] : moved(items, from, to);
+}
+
+/** What was edited, with what has changed elsewhere meanwhile in the fields that were left alone. */
+export function merged(before: Entry, edited: Entry, now: Entry): Entry {
+  const same = (key: keyof Entry) => JSON.stringify(before[key]) === JSON.stringify(edited[key]);
+  const keys = [...new Set([...Object.keys(now), ...Object.keys(edited)])] as Array<keyof Entry>;
+  const fields = keys.map((key) => [key, (same(key) ? now : edited)[key]] as const);
+  return Object.fromEntries(fields.filter(([, value]) => value !== undefined)) as unknown as Entry;
+}
+
 /** Gives a system another name, group, symbol or dashboard. With the name of another system of that group they become one. */
 export function changeSystem(entries: readonly Entry[], block: Block, { group, system, symbol, dashboard }: { group: string; system: string; symbol: string; dashboard: string }): Entry[] {
+  // By their ids, and with those that have joined the system: the entries may have been loaded again since the block was made.
+  const ids = new Set(block.entries.map((entry) => entry.id));
+  const members = entries.filter((entry) => ids.has(entry.id) || (block.system && entry.system === block.system && systemKey(entry.group, entry.system) === block.key));
+  if (!members.length) throw new Error(t(`„${block.system}“ gibt es nicht mehr.`, `"${block.system}" is gone.`));
   return entries.map((entry) => {
-    if (!block.entries.includes(entry)) return entry;
+    if (!members.includes(entry)) return entry;
     const { symbol: _, dashboard: __, ...rest } = entry;
     // The first one speaks for the system.
-    if (entry !== block.entries[0]) return { ...rest, group, system };
+    if (entry !== members[0]) return { ...rest, group, system };
     return { ...rest, group, system, ...(symbol ? { symbol } : {}), ...(dashboard ? { dashboard } : {}) };
   });
 }

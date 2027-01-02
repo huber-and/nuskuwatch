@@ -18,7 +18,7 @@
 
 import { expect, test } from 'vitest';
 import type { Entry } from '../src/platform/backend';
-import { changeSystem, flat, moved, outline } from '../src/settings/outline';
+import { changeSystem, flat, merged, moved, outline, shifted } from '../src/settings/outline';
 
 const entry = (id: string, group: string, system = '', symbol = ''): Entry => ({
   id, name: id, group, paused: false, link: '', check: { type: 'ping', host: id }, ...(system ? { system } : {}), ...(symbol ? { symbol } : {}),
@@ -42,4 +42,27 @@ test('a system changes as a whole, and its first check has the symbol', () => {
   expect(changed.map((it) => it.symbol)).toEqual(['car', undefined, undefined, undefined, undefined]);
   expect(changed.filter((it) => it.dashboard)).toHaveLength(1);
   expect(changed[1]).toBe(entries[1]);
+});
+
+test('a system that was loaded again is found by its ids, with what has joined it', () => {
+  const [tpm] = outline(entries)[0]!.blocks;
+  const again = [...structuredClone(entries), entry('f', 'Prod', 'TPM')];
+  const change = { group: 'Prod', system: 'MES', symbol: '', dashboard: '' };
+  expect(ids(changeSystem(again, tpm!, change).filter((it) => it.system === 'MES'))).toBe('adf');
+  expect(() => changeSystem([], tpm!, change)).toThrow('TPM');
+});
+
+test('what cannot be moved stays', () => {
+  const is = (id: string) => (it: string) => it === id;
+  expect(shifted(['a', 'b'], is('b'), -1)).toEqual(['b', 'a']);
+  expect(shifted(['a', 'b'], is('b'), 1)).toEqual(['a', 'b']);
+  expect(shifted(['a', 'b'], is('c'), -1)).toEqual(['a', 'b']);
+});
+
+test('an edited entry takes over other changes, also a field that was removed', () => {
+  const before = entry('a', 'Prod', 'TPM');
+  const { system: _, ...now } = { ...before, paused: true };
+  expect(merged(before, { ...before, name: 'A' }, now)).toEqual({ ...now, name: 'A' });
+  const { system: __, ...without } = before;
+  expect(merged(before, without, before)).toEqual(without);
 });

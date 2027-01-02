@@ -16,8 +16,8 @@
  * @author Andreas Huber
  */
 
-import { t } from '../core/i18n';
-import { timeOfDay } from '../core/states';
+import { locale, t } from '../core/i18n';
+import { dayAndTime, timeOfDay } from '../core/states';
 import { element } from '../ui/dom';
 import { lamp } from '../ui/lamp';
 import type { Charts, Panel, Series } from '../platform/backend';
@@ -120,6 +120,7 @@ function lines(it: Panel, from: number, to: number, columns: number, colours: Co
     return { points, value };
   });
   const note = element('p', 'at');
+  const clock = to - from < 86_400 ? timeOfDay : dayAndTime;
   /** The values at a time, or the last ones. */
   const show = (time?: number) => {
     for (const { points, value } of shown) {
@@ -127,7 +128,7 @@ function lines(it: Panel, from: number, to: number, columns: number, colours: Co
       value.textContent = time === undefined || Math.abs(point[0] - time) <= step ? format(point[1], unit, decimals) : '–';
     }
     const more = it.more ? t(`${it.more} weitere nicht gezeigt`, `${it.more} more not shown`) : '';
-    note.textContent = [time === undefined ? t('Zuletzt', 'Last') : t(`Um ${timeOfDay(time * 1000)}`, `At ${timeOfDay(time * 1000)}`), more].filter(Boolean).join(' · ');
+    note.textContent = [time === undefined ? t('Zuletzt', 'Last') : t(`Um ${clock(time * 1000)}`, `At ${clock(time * 1000)}`), more].filter(Boolean).join(' · ');
     cursor.setAttribute('visibility', time === undefined ? 'hidden' : 'visible');
   };
   const point = (event: PointerEvent) => {
@@ -149,7 +150,7 @@ function lines(it: Panel, from: number, to: number, columns: number, colours: Co
 
 function when(time: number, span: number): string {
   if (span <= 2 * 86_400) return timeOfDay(time * 1000);
-  return new Date(time * 1000).toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' });
+  return new Date(time * 1000).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
 }
 
 function reduced(points: Series['points'], calc: string): number {

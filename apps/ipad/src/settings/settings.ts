@@ -18,10 +18,13 @@
 
 import { locale, t } from '@nuskuwatch/ui/core/i18n';
 import { secretOptions } from '@nuskuwatch/ui/settings/entry-dialog';
-import { button, load, open, run, save, view } from '@nuskuwatch/ui/settings/page';
+import { about, askFirst, load, open, run, saveSettings, settingsForm, view } from '@nuskuwatch/ui/settings/page';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { Fields } from '@nuskuwatch/ui/ui/form';
 import { call } from '../platform/backend';
+
+/** What came of loading a file. The page may be drawn anew meanwhile. */
+let imported = '';
 
 /** Takes over the file of NuskuWatch. The tokens are not in it and have to be entered here once. */
 function importPanel(): HTMLElement[] {
@@ -29,12 +32,12 @@ function importPanel(): HTMLElement[] {
   file.type = 'file';
   file.accept = '.json,application/json';
   file.hidden = true;
-  const done = element('p', 'import-result');
+  const done = element('p', 'import-result', imported);
   done.setAttribute('role', 'status');
   file.addEventListener('change', () => void run(async () => {
     const [chosen] = file.files!;
     if (!chosen) return;
-    done.textContent = '';
+    done.textContent = imported = '';
     try {
       await call('import_config', { text: await chosen.text() });
     } finally {
@@ -44,15 +47,16 @@ function importPanel(): HTMLElement[] {
     if ((await call('language')) !== locale()) return location.reload();
     await load();
     const missing = view.config.grafana.filter(({ id }) => !view.secrets.includes(`grafana:${id}`)).map(({ name }) => name);
-    // `load` has drawn everything anew.
-    document.querySelector('.import-result')!.textContent = t(`${view.config.entries.length} Einträge geladen.`, `${view.config.entries.length} entries loaded.`)
+    imported = t(`${view.config.entries.length} Einträge geladen.`, `${view.config.entries.length} entries loaded.`)
       + (missing.length ? ` ${t(`Unter „Grafana“ fehlt noch das Token für: ${missing.join(', ')}.`, `Still missing under "Grafana": the token for ${missing.join(', ')}.`)}` : '');
+    // `load` has drawn everything anew.
+    document.querySelector('.import-result')!.textContent = imported;
   }));
-  const choose = button(t('Datei auswählen …', 'Choose a file …'), async () => {
-    if (view.config.entries.length && !confirmed(choose)) return;
-    file.click();
-  });
-  choose.className = 'primary';
+  const choose = element('button', 'primary', t('Datei auswählen …', 'Choose a file …'));
+  choose.type = 'button';
+  const pick = async () => file.click();
+  if (view.config.entries.length) askFirst(choose, t('Einträge ersetzen?', 'Replace the entries?'), pick);
+  else choose.addEventListener('click', () => void pick());
   const bar = element('div', 'bar');
   bar.append(choose, file);
   return [
@@ -60,14 +64,6 @@ function importPanel(): HTMLElement[] {
     element('small', '', t('Die Einträge auf diesem iPad werden dabei ersetzt. Tokens und Passwörter sind nicht in der Datei.', 'This replaces the entries on this iPad. Tokens and passwords are not in the file.')),
     bar, done,
   ];
-}
-
-/** A second tap agrees to replace what is there. */
-function confirmed(node: HTMLButtonElement): boolean {
-  if (node.classList.contains('sure')) return true;
-  node.className = 'sure';
-  node.textContent = t('Einträge ersetzen?', 'Replace the entries?');
-  return false;
 }
 
 function generalPanel(): HTMLElement[] {
@@ -84,18 +80,19 @@ function generalPanel(): HTMLElement[] {
     placeholder: 'mac.local', hint: t('Name und Code zeigt NuskuWatch dort unter „Allgemein“.', 'NuskuWatch shows the name and the code there under "General".'),
   });
   fields.text('code', t('Code des Computers', 'Code of the computer'), '', { ...secretOptions(view.secrets.includes('computer')), type: 'text' });
-  const form = element('form');
-  const bar = element('div', 'bar');
-  bar.append(element('button', 'primary', t('Sichern', 'Save')));
-  form.append(fields.node, bar);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    void run(async () => {
-      await save({ settings: { ...settings, language: fields.value('language'), interval: fields.numberOf('interval')!, failures: fields.numberOf('failures')!, rotate: fields.numberOf('rotate') ?? 0, hold: fields.numberOf('hold') ?? 0, computer: fields.value('computer') } }, fields.value('code') ? { computer: fields.value('code') } : {});
-      if ((await call('language')) !== locale()) location.reload();
-    });
+  const form = settingsForm(fields, async () => {
+    const code = fields.value('code');
+    await saveSettings(fields, {
+      language: () => fields.value('language'),
+      interval: () => fields.numberOf('interval')!,
+      failures: () => fields.numberOf('failures')!,
+      hold: () => fields.numberOf('hold') ?? 0,
+      rotate: () => fields.numberOf('rotate') ?? 0,
+      computer: () => fields.value('computer'),
+    }, code ? { computer: code } : {});
+    if ((await call('language')) !== locale()) location.reload();
   });
-  return [form];
+  return [form, element('p', 'version', `NuskuBoard ${view.version}`), ...about()];
 }
 
 const back = element('a', 'back', '‹ Dashboard');

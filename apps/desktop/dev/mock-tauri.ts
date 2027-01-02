@@ -82,6 +82,12 @@ export const mock = {
     mock.autostart = on;
     await emit('autostart', on);
   },
+  adopted: null as number | null,
+  /** The other device has changed something. */
+  async changeOutside(change: (config: Config) => Partial<Config>): Promise<void> {
+    mock.config = structuredClone({ ...mock.config, ...change(mock.config) });
+    await emit('config');
+  },
   async show(status: Partial<Status>): Promise<void> {
     mock.status = { ...mock.status, ...status };
     await emit('status', mock.status);
@@ -97,17 +103,23 @@ export const mock = {
   },
 };
 
+/** As in the real backend, the pages hear of it before the answer, and nobody shares an object with them. */
+function store(config: Config): void {
+  mock.config = structuredClone(config);
+  void emit('config');
+}
+
 const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] } = {
   language: () => mock.language,
   status: () => mock.status,
   check_now: () => undefined,
   confirm: () => undefined,
   mute: ({ until }) => void mock.show({ mutedUntil: until }),
-  load_config: () => ({ config: mock.config, path: '~/Library/Application Support/io.github.huber-and.nuskuwatch/config.json', problem: mock.problem, autostart: mock.autostart, secrets: mock.secrets }),
+  load_config: () => ({ config: structuredClone(mock.config), path: '~/Library/Application Support/io.github.huber-and.nuskuwatch/config.json', log: '~/Library/Logs/io.github.huber-and.nuskuwatch/nuskuwatch.log', version: '0.1.0', adopted: mock.adopted, problem: mock.problem, autostart: mock.autostart, secrets: mock.secrets }),
   reload_config: () => undefined,
   save_config: ({ config, secrets }) => {
     if (mock.refusal) throw mock.refusal;
-    mock.config = config;
+    store(config);
     mock.secrets = [...mock.secrets, ...Object.keys(secrets)];
   },
   set_autostart: ({ on }) => void mock.switchAutostart(on),

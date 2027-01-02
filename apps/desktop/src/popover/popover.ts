@@ -25,6 +25,7 @@ import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title as titleOf
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { settled } from '@nuskuwatch/ui/ui/settled';
 import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Updates } from '../platform/backend';
 import { installHint, installLabel, updateText } from '../ui/updates';
@@ -50,10 +51,12 @@ const toggled = new Map<string, boolean>();
 let status: Status;
 let logProblem: string | null = null;
 
-function button(text: string, title: string, action: () => unknown): HTMLButtonElement {
+/** `control` tells it from the others of the same entry, so that it gets the focus back. */
+function button(text: string, title: string, control: string, action: () => unknown): HTMLButtonElement {
   const node = element('button', '', text);
   node.type = 'button';
   node.title = title;
+  node.dataset.control = control;
   node.addEventListener('click', (event) => {
     event.stopPropagation();
     void run(action);
@@ -72,42 +75,44 @@ async function run(action: () => unknown): Promise<void> {
   fit();
 }
 
-function iconButton(svg: string, title: string, action: () => unknown): HTMLButtonElement {
-  const node = button('', title, action);
+function iconButton(svg: string, title: string, control: string, action: () => unknown): HTMLButtonElement {
+  const node = button('', title, control, action);
   node.setAttribute('aria-label', title);
   node.append(icon(svg));
   return node;
 }
 
 /** The line to NuskuBoard. */
-function connection(connected: boolean): HTMLElement {
+function connection({ connected, problem }: NonNullable<Status['line']>): HTMLElement {
   const node = icon(connected ? ipadCheck : ipadX);
   node.classList.add('connection', connected ? 'connected' : 'broken');
-  node.title = connected ? t('Mit NuskuBoard verbunden', 'Connected with NuskuBoard') : t('Nicht mit NuskuBoard verbunden', 'Not connected with NuskuBoard');
+  const label = connected ? t('Mit NuskuBoard verbunden', 'Connected with NuskuBoard') : t('Nicht mit NuskuBoard verbunden', 'Not connected with NuskuBoard');
+  node.title = problem ? `${label}: ${problem}` : label;
   node.setAttribute('role', 'img');
   node.setAttribute('aria-label', node.title);
   return node;
 }
 
 function render(): void {
+  const focused = focusedControl();
   const { entries, mutedUntil, problem, overall, line } = status;
   const mute = mutedUntil
-    ? button(t(`Stumm bis ${timeOfDay(mutedUntil)}`, `Muted until ${timeOfDay(mutedUntil)}`), t('Meldungen wieder zeigen', 'Show notifications again'), () => call('mute', { until: null }))
+    ? button(t(`Stumm bis ${timeOfDay(mutedUntil)}`, `Muted until ${timeOfDay(mutedUntil)}`), t('Meldungen wieder zeigen', 'Show notifications again'), 'mute', () => call('mute', { until: null }))
     : undefined;
-  const check = iconButton(refresh, t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null }));
+  const check = iconButton(refresh, t('Alles jetzt prüfen', 'Check everything now'), 'check', () => call('check_now', { id: null }));
   check.classList.toggle('busy', entries.some((entry) => entry.checking));
   head.replaceChildren(
     lamp(overall), element('h1', '', titleOf(entries)), ...(mute ? [mute] : []),
-    ...(line ? [connection(line.connected)] : []), check,
-    iconButton(settings, t('Einstellungen', 'Settings'), () => call('show_settings')),
+    ...(line ? [connection(line)] : []), check,
+    iconButton(settings, t('Einstellungen', 'Settings'), 'settings', () => call('show_settings')),
   );
 
   checker.hidden = status.board == null;
-  checker.textContent = status.board
+  const who = status.board
     ? t('Geprüft von NuskuBoard', 'Checked by NuskuBoard')
     : t('NuskuBoard meldet sich nicht, dieser Computer prüft selbst', 'NuskuBoard is silent, so this computer checks by itself');
+  checker.textContent = line?.problem ? `${who}: ${line.problem}` : who;
 
-  const focused = document.activeElement?.closest<HTMLElement>('[data-id]')?.dataset.id;
   if (problem) {
     const text = t('Die Konfiguration ist ungültig: ', 'The configuration is invalid: ') + problem;
     rows.replaceChildren(element('p', 'empty', text));
@@ -121,9 +126,21 @@ function render(): void {
       return section;
     }));
   }
-  if (focused) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"] .name`)?.focus();
+  if (focused) content.querySelector<HTMLElement>(focused)?.focus();
   fit();
 }
+
+/** How to find it again after everything was drawn anew. */
+function focusedControl(): string | undefined {
+  const node = document.activeElement as HTMLElement | null;
+  const control = node?.dataset.control;
+  if (!control) return undefined;
+  const id = node.closest<HTMLElement>('[data-id]')?.dataset.id;
+  return `${id === undefined ? 'header' : `[data-id="${CSS.escape(id)}"]`} [data-control="${control}"]`;
+}
+
+/** For what the user has not asked for. */
+const draw = settled(render);
 
 /** Without the parameters. In Grafana they hold a whole query. */
 const address = (link: string) => link.split('?')[0]!;
@@ -135,7 +152,7 @@ function systemRow(system: System): HTMLElement {
   node.dataset.id = key;
   const open = toggled.get(key) ?? isProblem(state);
   const line = element('div', 'line');
-  const title = button(name, open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), () => {
+  const title = button(name, open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), 'name', () => {
     toggled.set(key, !open);
     render();
   });
@@ -146,7 +163,7 @@ function systemRow(system: System): HTMLElement {
   if (charts) line.append(chartsButton(charts.id));
   const active = entries.filter((entry) => entry.state !== 'paused');
   if (active.length) {
-    const again = button('↻', t('Jetzt prüfen', 'Check now'), () => Promise.all(active.map(({ id }) => call('check_now', { id }))));
+    const again = button('↻', t('Jetzt prüfen', 'Check now'), 'check', () => Promise.all(active.map(({ id }) => call('check_now', { id }))));
     again.classList.toggle('busy', active.some((entry) => entry.checking));
     again.setAttribute('aria-label', again.title);
     line.append(again);
@@ -169,7 +186,7 @@ function row(entry: EntryStatus, inside = false): HTMLElement {
   node.dataset.id = id;
   const line = element('div', 'line');
   // A button only where a click does something.
-  const name = entry.link ? button(entry.name, t(`${address(entry.link)} öffnen`, `Open ${address(entry.link)}`), () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
+  const name = entry.link ? button(entry.name, t(`${address(entry.link)} öffnen`, `Open ${address(entry.link)}`), 'name', () => call('open_link', { id, detail: null })) : element('span', '', entry.name);
   name.classList.add('name');
   line.append(symbol(inside ? { ...entry, symbol: '' } : entry, entry.state), name);
   if (outcome?.latencyMs != null) line.append(element('span', 'latency', `${outcome.latencyMs} ms`));
@@ -177,11 +194,11 @@ function row(entry: EntryStatus, inside = false): HTMLElement {
   if (entry.hasDashboard && !inside) line.append(chartsButton(id));
   if (entry.hasLog) line.append(logButton(id, null));
   if (entry.confirmable) {
-    const seen = button('✓', t('Gesehen: ausblenden, bis neue Zeilen kommen', 'Seen: hide until there are new lines'), () => call('confirm', { id }));
+    const seen = button('✓', t('Gesehen: ausblenden, bis neue Zeilen kommen', 'Seen: hide until there are new lines'), 'seen', () => call('confirm', { id }));
     seen.setAttribute('aria-label', seen.title);
     line.append(seen);
   }
-  const again = button('↻', t('Jetzt prüfen', 'Check now'), () => call('check_now', { id }));
+  const again = button('↻', t('Jetzt prüfen', 'Check now'), 'check', () => call('check_now', { id }));
   again.classList.toggle('busy', entry.checking);
   again.setAttribute('aria-label', again.title);
   if (entry.state !== 'paused') line.append(again);
@@ -193,7 +210,7 @@ function row(entry: EntryStatus, inside = false): HTMLElement {
   // A single one says nothing that the entry does not say itself, except for its link.
   if (details.length > 1 || details[0]?.link) {
     const open = toggled.get(id) ?? isProblem(entry.state);
-    const toggle = button(open ? '▾' : '▸', open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), () => {
+    const toggle = button(open ? '▾' : '▸', open ? t('Einklappen', 'Collapse') : t('Ausklappen', 'Expand'), 'toggle', () => {
       toggled.set(id, !open);
       render();
     });
@@ -213,7 +230,7 @@ function detailList(entry: EntryStatus, details: readonly Detail[]): HTMLElement
   for (const { detail, index } of sorted) {
     const item = element('li');
     item.title = detail.message;
-    const name = detail.link ? button(detail.name, t('In Grafana öffnen', 'Open in Grafana'), () => call('open_link', { id: entry.id, detail: index })) : element('span', '', detail.name);
+    const name = detail.link ? button(detail.name, t('In Grafana öffnen', 'Open in Grafana'), `name-${index}`, () => call('open_link', { id: entry.id, detail: index })) : element('span', '', detail.name);
     name.classList.add('name');
     item.append(lamp(detail.state), name, element('span', 'latency', detail.message));
     if (detail.workload) item.append(logButton(entry.id, index));
@@ -223,14 +240,14 @@ function detailList(entry: EntryStatus, details: readonly Detail[]): HTMLElement
 }
 
 function chartsButton(id: string): HTMLButtonElement {
-  const node = button('', t('Diagramme zeigen', 'Show the charts'), () => call('show_dashboard', { id }));
+  const node = button('', t('Diagramme zeigen', 'Show the charts'), 'charts', () => call('show_dashboard', { id }));
   node.setAttribute('aria-label', node.title);
   node.append(picture('chart-line', 'http'));
   return node;
 }
 
 function logButton(id: string, detail: number | null): HTMLButtonElement {
-  const node = button('Log', logProblem ?? t('Log in NabuEdit zeigen', 'Show the log in NabuEdit'), async () => {
+  const node = button('Log', logProblem ?? t('Log in NabuEdit zeigen', 'Show the log in NabuEdit'), `log-${detail ?? ''}`, async () => {
     node.disabled = true;
     try {
       await call('open_log', { id, detail, zone: -new Date().getTimezoneOffset() });
@@ -246,10 +263,10 @@ function showUpdates(updates: Updates): void {
   const text = updateText(updates);
   offer.hidden = !text && !updates.ask;
   if (text) {
-    const install = button(installLabel(), installHint(), () => call('install_update'));
+    const install = button(installLabel(), installHint(), 'install', () => call('install_update'));
     offer.replaceChildren(element('span', '', text), ...(updates.step ? [] : [install]));
   } else if (updates.ask) {
-    const answer = (label: string, on: boolean) => button(label, '', () => call('allow_updates', { on }));
+    const answer = (label: string, on: boolean) => button(label, '', on ? 'yes' : 'no', () => call('allow_updates', { on }));
     const question = element('span', '', t('Täglich bei GitHub nach einer neuen Version suchen?', 'Look for a new version on GitHub every day?'));
     question.title = t('Installiert wird nur, was du bestätigst. Das lässt sich in den Einstellungen ändern.', 'Nothing is installed without your consent. You can change this in the settings.');
     offer.replaceChildren(question, answer(t('Ja', 'Yes'), true), answer(t('Nein', 'No'), false));
@@ -276,12 +293,12 @@ async function lookForNabuEdit(): Promise<void> {
   const problem = await call('log_problem');
   if (problem === logProblem) return;
   logProblem = problem;
-  render();
+  draw();
 }
 
 await on('status', (next) => {
   status = next;
-  render();
+  draw();
 });
 await on('config', () => void lookForNabuEdit());
 await on('updates', showUpdates);
@@ -290,8 +307,8 @@ render();
 showUpdates(await call('updates'));
 await lookForNabuEdit();
 window.addEventListener('focus', () => {
-  render();
+  draw();
   void lookForNabuEdit();
 });
 // Keeps "for 5 min" current.
-setInterval(() => document.hasFocus() && render(), 10_000);
+setInterval(() => document.hasFocus() && draw(), 10_000);

@@ -17,7 +17,7 @@
  */
 
 import { t } from '../core/i18n';
-import { timeOfDay, type System } from '../core/states';
+import { dayAndTime, timeOfDay, type System } from '../core/states';
 import { element } from '../ui/dom';
 import { call, type Charts } from '../platform/backend';
 import { panel, type Colours } from './charts';
@@ -95,8 +95,9 @@ export function closer(system: Pick<System, 'group' | 'name'>, id: string, back?
       return panel(it, charts, known, opened);
     }));
     const missing = charts.skipped.length ? t(`nicht darstellbar: ${charts.skipped.join(', ')}`, `cannot be shown: ${charts.skipped.join(', ')}`) : '';
+    const clock = charts.to - charts.from < 86_400 ? timeOfDay : dayAndTime;
     note.className = '';
-    note.textContent = [charts.title, `${timeOfDay(charts.from * 1000)}–${timeOfDay(charts.to * 1000)}`, missing].filter(Boolean).join(' · ');
+    note.textContent = [charts.title, `${clock(charts.from * 1000)}–${clock(charts.to * 1000)}`, missing].filter(Boolean).join(' · ');
   };
   const load = async () => {
     clearTimeout(next);

@@ -307,9 +307,7 @@ test('NuskuBoard may open pages only after the user has allowed it', async () =>
   const mock = await open('settings', (it) => (it.config.settings.remote = false));
   button('Allgemein').click();
   expect(called(mock, 'pairing')).toEqual([]);
-  mock.config.settings.remote = true;
-  button('Einträge').click();
-  button('Allgemein').click();
+  await mock.changeOutside(({ settings }) => ({ settings: { ...settings, remote: true } }));
   await vi.waitFor(() => expect(document.querySelector('.pairing')!.textContent).toContain('mac.local'));
   button('Neuer Code').click();
   await vi.waitFor(() => expect(document.querySelector('.pairing')!.textContent).toContain('NEW0-NEW0-NEW0-NEW0'));
@@ -333,4 +331,121 @@ test('the list shows the line to NuskuBoard', async () => {
   expect(title()).toBe('Nicht mit NuskuBoard verbunden');
   await mock.show({ line: null });
   expect(title()).toBeUndefined();
+});
+
+const dialog = () => document.querySelector('dialog')!;
+/** Until the page has loaded what has changed. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const ids = (mock: Mock) => mock.config.entries.map((it) => it.id);
+const general = (name: string) => document.querySelector<HTMLInputElement>(`form [name="${name}"]`)!;
+
+test('what the other device adds survives an action on a list that was drawn before', async () => {
+  const mock = await open('settings');
+  button('Bearbeiten …').click();
+  await mock.changeOutside(({ entries }) => ({ entries: [...entries, { ...entries[0]!, id: 'new', name: 'Neu' }] }));
+  await settle();
+  const pause = button('Pausieren');
+  button('Abbrechen', dialog()).click();
+  // The list follows once the dialog is gone.
+  await vi.waitFor(() => expect(text()).toContain('Neu'));
+  // Even a button from before does no harm.
+  pause.click();
+  await vi.waitFor(() => expect(mock.config.entries[0]!.paused).toBe(true));
+  expect(ids(mock)).toEqual(['a', 'b', 'new']);
+});
+
+test('a list behind a field with the focus is drawn when it leaves', async () => {
+  const mock = await open('settings');
+  const kind = document.querySelector('select')!;
+  kind.focus();
+  await mock.changeOutside(({ entries }) => ({ entries: entries.slice(1) }));
+  await settle();
+  expect(text()).toContain('Portal');
+  kind.blur();
+  await vi.waitFor(() => expect(text()).not.toContain('Portal'));
+});
+
+test('an edited entry keeps what was changed elsewhere in its other fields', async () => {
+  const mock = await open('settings');
+  button('Bearbeiten …').click();
+  await mock.changeOutside(({ entries }) => ({ entries: entries.map((it) => (it.id === 'a' ? { ...it, paused: true } : it)) }));
+  await settle();
+  field('name').value = 'Eingang';
+  button('Sichern', dialog()).click();
+  await vi.waitFor(() => expect(mock.config.entries[0]).toMatchObject({ name: 'Eingang', paused: true }));
+});
+
+test('a system can be changed although the configuration was loaded again', async () => {
+  const mock = await open('settings', (it) => (it.config = { ...it.config, entries: it.config.entries.map((entry) => ({ ...entry, group: 'Prod', system: 'Shop' })) }));
+  button('Bearbeiten …', document.querySelector('.system')!).click();
+  await mock.changeOutside(({ settings }) => ({ settings: { ...settings, hold: 5 } }));
+  await settle();
+  field('system').value = 'Laden';
+  button('Sichern', dialog()).click();
+  await vi.waitFor(() => expect(mock.config.entries.map((it) => it.system)).toEqual(['Laden', 'Laden']));
+  expect(mock.config.settings.hold).toBe(5);
+
+  // One that is gone keeps the dialog open.
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  button('Bearbeiten …', document.querySelector('.system')!).click();
+  await mock.changeOutside(() => ({ entries: [] }));
+  await settle();
+  button('Sichern', dialog()).click();
+  await vi.waitFor(() => expect(dialog().textContent).toContain('„Laden“ gibt es nicht mehr.'));
+});
+
+test('the general settings keep the input and store nothing else', async () => {
+  const mock = await open('settings');
+  button('Allgemein').click();
+  general('kubectl').value = '/x';
+  await mock.changeOutside(({ settings }) => ({ settings: { ...settings, interval: 300 } }));
+  await settle();
+  expect(general('kubectl').value).toBe('/x');
+  button('Sichern').click();
+  await vi.waitFor(() => expect(mock.config.settings).toMatchObject({ kubectl: '/x', interval: 300 }));
+  await vi.waitFor(() => expect(general('interval').value).toBe('300'));
+  expect(called(mock, 'set_autostart')).toEqual([]);
+});
+
+test('the general settings say where the configuration came from and where things are', async () => {
+  const mock = await open('settings');
+  button('Allgemein').click();
+  expect(document.querySelector('.adopted')).toBeNull();
+  expect([...document.querySelectorAll('.path')].map((it) => it.textContent!.split('/').at(-1))).toEqual(['config.json', 'nuskuwatch.log']);
+  mock.adopted = new Date().setHours(14, 5);
+  await mock.changeOutside(() => ({}));
+  await vi.waitFor(() => expect(document.querySelector('.adopted')!.textContent).toBe('Konfiguration um 14:05 vom anderen Gerät übernommen'));
+});
+
+test('the question before deleting goes away with a tap elsewhere', async () => {
+  const mock = await open('settings');
+  button('Portal löschen').click();
+  expect(button('Portal löschen').textContent).toBe('Löschen?');
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  document.body.dispatchEvent(new Event('click', { bubbles: true }));
+  expect(button('Portal löschen').textContent).toBe('✕');
+  button('Portal löschen').click();
+  await settle();
+  expect(mock.config.entries).toHaveLength(2);
+});
+
+test('the list says why the line to NuskuBoard is broken', async () => {
+  await open('popover', (it) => (it.status = { ...it.status, board: false, line: { connected: false, problem: 'Der Code stimmt nicht' } }));
+  expect(document.querySelector<HTMLElement>('header .connection')!.title).toBe('Nicht mit NuskuBoard verbunden: Der Code stimmt nicht');
+  expect(document.querySelector('.checker')!.textContent).toMatch(/prüft selbst: Der Code stimmt nicht$/);
+});
+
+test('a button that is being pressed is not replaced, and the focus stays on it', async () => {
+  const mock = await open('popover');
+  const check = () => document.querySelector<HTMLButtonElement>('[data-id="Portal"] [data-control="check"]')!;
+  const before = check();
+  before.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  await mock.show({});
+  expect(check()).toBe(before);
+  before.click();
+  expect(called(mock, 'check_now')).toEqual([{ id: 'Portal' }]);
+  await vi.waitFor(() => expect(check()).not.toBe(before));
+  check().focus();
+  await mock.show({});
+  expect(document.activeElement).toBe(check());
 });

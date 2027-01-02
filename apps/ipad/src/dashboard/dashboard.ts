@@ -27,14 +27,18 @@ import { closer, type Closer } from '@nuskuwatch/ui/dashboard/closer';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
+import { settled } from '@nuskuwatch/ui/ui/settled';
 import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Page } from '../platform/backend';
 
 const content = document.getElementById('content')!;
 let status: Status;
-/** What was known while there was a connection, and since when there is none. */
-let known: Status | undefined;
-let lostAt: number | undefined;
+/** The entries when they were fine for the last time. */
+const good = new Map<string, EntryStatus>();
+/** Since when the others fail. */
+const failed = new Map<string, number>();
+/** When a server has answered for the last time. */
+let lastGood = 0;
 
 /** Fewer say nothing about the connection. */
 const ENOUGH = 3;
@@ -85,11 +89,35 @@ function elsewhere(label: string, page: () => Page): HTMLButtonElement {
   return node;
 }
 
+/** A look that failed counts here even if it has to fail again to be a problem. */
+const failing = (entry: EntryStatus) => entry.unconfirmed || entry.state === 'down' || entry.state === 'unknown';
+
 /** Whether it is rather the iPad that is cut off than every single server. */
 function cutOff({ entries }: Status): boolean {
   if (!navigator.onLine) return true;
   const active = entries.filter((entry) => entry.state !== 'paused' && !entry.off);
-  return active.length >= ENOUGH && active.every((entry) => entry.checked !== null && (entry.state === 'down' || entry.state === 'unknown'));
+  return active.length >= ENOUGH && active.every((entry) => entry.checked !== null && failing(entry));
+}
+
+/** The servers fail one after another when the connection is lost, so each entry is remembered as it was before. */
+function remember({ entries }: Status): void {
+  for (const entry of entries) {
+    if (failing(entry)) {
+      if (!failed.has(entry.id)) failed.set(entry.id, entry.checked ?? 0);
+      continue;
+    }
+    failed.delete(entry.id);
+    good.set(entry.id, entry);
+    // One that is turned off answers best without a connection.
+    if (entry.state !== 'paused' && !entry.off) lastGood = Math.max(lastGood, entry.checked ?? 0);
+  }
+  for (const id of good.keys()) if (!entries.some((entry) => entry.id === id)) good.delete(id);
+}
+
+/** What was known while there was a connection. An entry that failed while others still answered was really down. */
+function beforeLoss(now: Status): Status {
+  const entries = now.entries.map((entry) => (failing(entry) && failed.get(entry.id)! >= lastGood ? good.get(entry.id) : undefined) ?? entry);
+  return { ...now, entries };
 }
 
 function button(text: string, label: string, action: () => unknown): HTMLButtonElement {
@@ -102,16 +130,13 @@ function button(text: string, label: string, action: () => unknown): HTMLButtonE
 
 function render(): void {
   const lost = cutOff(status);
-  if (lost) {
-    lostAt ??= Date.now();
-  } else {
-    known = status;
-    lostAt = undefined;
-  }
-  const shown = lost ? known ?? status : status;
+  const shown = lost ? beforeLoss(status) : status;
   document.body.classList.toggle('lost', lost);
   content.replaceChildren(header(shown, lost), ...(opened ? [opened.node] : body(shown, lost)));
 }
+
+/** For what nobody has tapped on. */
+const draw = settled(render);
 
 /** The line to NuskuWatch. A tap says it in words. */
 function lineButton({ connected, problem }: NonNullable<Status['line']>): HTMLButtonElement {
@@ -128,8 +153,8 @@ function header({ entries, overall }: Status, lost: boolean): HTMLElement {
   const last = Math.max(0, ...entries.map((entry) => entry.checked ?? 0));
   const waiting = entries.length > 0 && !last;
   words.append(element('h1', '', lost ? t('Keine Verbindung', 'No connection') : waiting ? t('Wird geprüft …', 'Checking …') : entries.length ? title(entries) : 'NuskuBoard'));
-  if (lost) words.append(element('p', '', t(`Stand von ${timeOfDay(lostAt!)}`, `As of ${timeOfDay(lostAt!)}`)));
-  else if (last) words.append(element('p', '', t(`Zuletzt geprüft um ${timeOfDay(last)}`, `Last checked at ${timeOfDay(last)}`)));
+  if (lost && lastGood) words.append(element('p', '', t(`Stand von ${timeOfDay(lastGood)}`, `As of ${timeOfDay(lastGood)}`)));
+  else if (!lost && last) words.append(element('p', '', t(`Zuletzt geprüft um ${timeOfDay(last)}`, `Last checked at ${timeOfDay(last)}`)));
   const check = button('', t('Alles jetzt prüfen', 'Check everything now'), () => {
     opened?.reload();
     return call('check_now', { id: null });
@@ -137,7 +162,7 @@ function header({ entries, overall }: Status, lost: boolean): HTMLElement {
   check.append(icon(refresh));
   const setup = button('', t('Einstellungen', 'Settings'), () => location.assign('settings.html'));
   setup.append(icon(settings));
-  check.classList.toggle('busy', entries.some((entry) => entry.checking));
+  check.classList.toggle('busy', status.entries.some((entry) => entry.checking));
   head.append(
     lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), ...(status.line ? [lineButton(status.line)] : []), check, setup,
   );
@@ -152,16 +177,20 @@ function body({ entries, problem }: Status, lost: boolean): HTMLElement[] {
   // What cannot be asked stays a tile: a missing token would otherwise fill the screen.
   // Without a connection the problems would be about the iPad and not about the servers.
   const groups = grouped(entries);
-  const cards = lost ? [] : groups.flatMap((group) => group.systems).filter(({ state }) => state === 'down' || state === 'warning').slice(0, CARDS);
+  const wrong = (state: EntryStatus['state']) => groups.flatMap((group) => group.systems).filter((system) => system.state === state);
+  const all = lost ? [] : [...wrong('down'), ...wrong('warning')];
+  const cards = all.slice(0, CARDS);
+  const others = all.slice(CARDS).map((system) => [system.group, system.name].filter(Boolean).join(' › '));
   const problems = element('section', 'cards');
   problems.append(...cards.map(card));
+  const more = element('p', 'more', t(`Und ${others.length} weitere: ${others.join(', ')}`, `And ${others.length} more: ${others.join(', ')}`));
   const names = groupNames(entries);
   if (current === undefined || !names.includes(current)) current = names[0]!;
   const rest = groups.find((group) => group.name === current)!.systems.filter((system) => !cards.includes(system));
   const tiles = element('section', 'tiles');
   tiles.append(...rest.map(tile));
   const shown = rest.length ? tiles : element('p', 'empty', t('Alle Einträge dieser Gruppe stehen oben.', 'All entries of this group are above.'));
-  return [...(cards.length ? [problems] : []), ...(names.length > 1 ? [tabs(entries, names, lost)] : []), shown];
+  return [...(cards.length ? [problems] : []), ...(others.length ? [more] : []), ...(names.length > 1 ? [tabs(entries, names, lost)] : []), shown];
 }
 
 /** In the order of the settings: a tab that moves is hard to find. */
@@ -199,7 +228,9 @@ function schedule(seconds: number): void {
   if (!rotate || !playing || opened) return;
   turn = setTimeout(() => {
     const names = groupNames(status.entries);
-    show(names[(names.indexOf(current ?? '') + 1) % names.length] ?? '', rotate);
+    current = names[(names.indexOf(current ?? '') + 1) % names.length] ?? '';
+    schedule(rotate);
+    draw();
   }, seconds * 1000);
 }
 
@@ -304,9 +335,11 @@ function brief({ state, kind, outcome }: EntryStatus): string {
 
 await on('status', (next) => {
   status = next;
-  render();
+  remember(status);
+  draw();
 });
 status = await call('status');
+remember(status);
 const { settings: chosen } = (await call('load_config')).config;
 rotate = chosen.rotate;
 computer = chosen.computer !== '';
@@ -314,9 +347,9 @@ schedule(rotate);
 render();
 void call('keep_awake', { on: true });
 for (const event of ['online', 'offline']) window.addEventListener(event, () => {
-  render();
+  draw();
   // Sooner than the next regular look.
   if (navigator.onLine) void call('check_now', { id: null });
 });
 // Keeps the clock and "for 5 min" current.
-setInterval(render, 10_000);
+setInterval(draw, 10_000);

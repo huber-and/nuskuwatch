@@ -267,3 +267,65 @@ test('the header shows the line to NuskuWatch and says what is wrong', async () 
   node()!.click();
   expect(text('.toast')).toContain('Der Code stimmt nicht');
 });
+
+test('a failure is never hidden behind warnings, and what has no room is named', async () => {
+  const mock = await open('dashboard');
+  const { entry } = await import('../dev/mock-tauri');
+  const warnings = [1, 2, 3, 4, 5, 6].map((it) => entry(`W${it}`, 'Prod', 'warning', ''));
+  await mock.show({ entries: [entry('A', 'Prod', 'down', ''), ...warnings, entry('B', 'Test', 'down', '')] });
+  expect(names('.cards .line')).toEqual(['A', 'B', 'W1', 'W2', 'W3', 'W4']);
+  expect(text('.more')).toBe('Und 2 weitere: Prod › W5, Prod › W6');
+});
+
+test('without a connection it shows what was known before the servers failed one after another', async () => {
+  const mock = await open('dashboard');
+  const { entry } = await import('../dev/mock-tauri');
+  const start = Date.now();
+  const broken = { ...entry('Kaputt', 'Prod', 'down', 'zu'), checked: start - 60_000 };
+  const fine = [1, 2, 3, 4].map((it) => ({ ...entry(`S${it}`, 'Prod', 'ok', 'HTTP 200', 5), checked: start, checking: true }));
+  await mock.show({ entries: [broken, ...fine] });
+  for (let count = 1; count <= fine.length; count++) {
+    const entries = fine.map((it, index) => (index < count ? { ...it, state: 'down' as const, checked: start + 1000 + index, checking: false } : it));
+    await mock.show({ entries: [broken, ...entries] });
+  }
+  expect(text('h1')).toBe('Keine Verbindung');
+  expect(document.querySelectorAll('.tiles .ok.symbol')).toHaveLength(4);
+  // That one was down before.
+  expect(document.querySelectorAll('.tiles .down.symbol')).toHaveLength(1);
+  expect(document.querySelector('.busy')).toBeNull();
+});
+
+test('the settings keep the input while the configuration changes, and name the version', async () => {
+  const mock = await open('settings', (it) => (it.adopted = new Date().setHours(14, 5)));
+  button('Allgemein').click();
+  expect(text()).toContain('NuskuBoard 0.1.0');
+  expect(text('.adopted')).toContain('um 14:05 vom anderen Gerät');
+  const code = () => document.querySelector<HTMLInputElement>('[name="code"]')!;
+  code().value = '7K2M';
+  await mock.changeOutside(({ settings }) => ({ settings: { ...settings, failures: 5 } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(code().value).toBe('7K2M');
+  button('Sichern').click();
+  await vi.waitFor(() => expect(mock.secrets).toContain('computer'));
+  expect(mock.config.settings).toMatchObject({ failures: 5, computer: 'mac.local' });
+});
+
+test('replacing the entries asks first', async () => {
+  await open('settings');
+  button('Konfiguration laden').click();
+  const pick = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+  button('Datei auswählen …').click();
+  expect(pick).not.toHaveBeenCalled();
+  button('Einträge ersetzen?').click();
+  expect(pick).toHaveBeenCalledOnce();
+  pick.mockRestore();
+});
+
+test('charts of a day and more name the day', async () => {
+  await open('dashboard');
+  document.querySelector<HTMLElement>('.tiles .charts')!.click();
+  const note = () => text('.closer .bar p');
+  await vi.waitFor(() => expect(note()).toMatch(/· \d\d:\d\d–\d\d:\d\d/));
+  for (let index = 0; index < 4; index++) button('+').click();
+  await vi.waitFor(() => expect(note()).toMatch(/· \d\d\.\d\d\. \d\d:\d\d–\d\d\.\d\d\. \d\d:\d\d/));
+});

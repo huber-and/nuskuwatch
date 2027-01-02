@@ -53,6 +53,8 @@ button, select, input:not([type='checkbox']), textarea { min-height: 40px; paddi
 .cards li .name { flex: 1; min-width: 0; }
 .cards li .said { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.more { overflow: hidden; color: var(--muted); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+
 .groups { display: flex; gap: 8px; padding-top: 2px; }
 .groups button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 9px; min-height: 46px; font-size: 18px; font-weight: 600; }
 .groups button:last-child:not(:has(.lamp)) { flex: none; width: 56px; }

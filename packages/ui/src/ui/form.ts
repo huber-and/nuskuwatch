@@ -33,11 +33,14 @@ function literal(control: HTMLInputElement | HTMLTextAreaElement): void {
 export class Fields {
   readonly node = element('div', 'fields');
   private readonly controls = new Map<string, Control>();
+  /** What was there before the user came. */
+  private readonly start = new Map<string, string | boolean>();
   private lists = 0;
 
   private add<T extends Control>(name: string, label: string, control: T, hint = ''): T {
     control.name = name;
     this.controls.set(name, control);
+    this.start.set(name, this.content(name));
     const row = labelled(label, control);
     if (hint) row.append(element('small', '', hint));
     this.node.append(row);
@@ -120,6 +123,23 @@ export class Fields {
   numberOf(name: string): number | undefined {
     const value = (this.controls.get(name) as HTMLInputElement).valueAsNumber;
     return Number.isNaN(value) ? undefined : value;
+  }
+
+  private content(name: string): string | boolean {
+    const control = this.controls.get(name)!;
+    return control instanceof HTMLInputElement && control.type === 'checkbox' ? control.checked : control.value;
+  }
+
+  /** Whether the user has changed a field, or any of them. */
+  changed(name?: string): boolean {
+    const names = name === undefined ? [...this.controls.keys()] : [name];
+    return names.some((it) => this.controls.has(it) && this.content(it) !== this.start.get(it));
+  }
+
+  /** Something else has switched it. That is no change by the user. */
+  tickFrom(name: string, value: boolean): void {
+    (this.controls.get(name) as HTMLInputElement).checked = value;
+    this.start.set(name, value);
   }
 
   ticked(name: string): boolean {

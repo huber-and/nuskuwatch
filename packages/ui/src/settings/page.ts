@@ -17,13 +17,15 @@
  */
 
 import { t } from '../core/i18n';
-import { call, on, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
+import { dayAndTime, timeOfDay } from '../core/states';
+import { call, on, type Config, type ConfigView, type Entry, type Grafana, type Kind, type Settings } from '../platform/backend';
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
+import { settled } from '../ui/settled';
 import { picture, symbolChoice } from '../ui/symbol';
 import { KIND_LABELS, newCheck, summary } from './checks';
 import { dashboardField, editEntry, secretOptions } from './entry-dialog';
-import { changeSystem, flat, moved, outline, systemKey, type Block, type Section } from './outline';
+import { changeSystem, flat, merged, outline, shifted, systemKey, type Block } from './outline';
 
 /** What the settings of both apps have in common: the tabs, the entries and the Grafana instances. */
 
@@ -50,25 +52,86 @@ export async function open(kinds: readonly Kind[], own: readonly Panel[]): Promi
     { title: 'Grafana', build: grafanaPanel },
     ...own,
   ];
-  await load();
   await on('config', () => void refresh());
+  await load();
+  document.addEventListener('close', redraw, true);
+  // The next field has the focus only after that.
+  document.addEventListener('focusout', () => setTimeout(redraw));
 }
 
-export async function save(change: Partial<Config>, secrets: Readonly<Record<string, string>> = {}): Promise<void> {
-  await call('save_config', { config: { ...view.config, ...change }, secrets });
+/**
+ * Stores what `change` makes of the configuration. It gets the one that counts now and not the one that is drawn: the other
+ * device may have changed it, and what is missing here would be gone there too. So it has to look for things by their ids.
+ */
+export async function save(change: (config: Config) => Partial<Config>, secrets: Readonly<Record<string, string>> = {}): Promise<void> {
+  await fetchView();
+  await call('save_config', { config: { ...view.config, ...change(view.config) }, secrets });
   await load();
 }
 
 export async function load(): Promise<void> {
-  view = await call('load_config');
+  await fetchView();
   render();
 }
 
+let asked = 0;
+let answered = 0;
+
+/** An answer that was overtaken by a newer one does not count. */
+async function fetchView(): Promise<void> {
+  const mine = ++asked;
+  const next = await call('load_config');
+  if (mine < answered) return;
+  answered = mine;
+  view = next;
+}
+
+/** What is drawn is older than `view`. */
+let stale = false;
+/** The fields of a panel whose input must not get lost. */
+let form: Fields | undefined;
+
 /** Something else has changed the configuration, such as the other device. */
 async function refresh(): Promise<void> {
-  view = await call('load_config');
-  // What is being typed stays. Saving it still starts from the new configuration.
-  if (!document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select, textarea')) render();
+  await fetchView();
+  stale = true;
+  redraw();
+}
+
+/** What is being typed stays, and the page follows once that is done. */
+const redraw = settled(() => {
+  const busy = document.querySelector('dialog[open]') || document.activeElement?.matches('input, select, textarea') || form?.changed();
+  if (stale && !busy) render();
+});
+
+/** A form for the settings. Its input stays until it is saved. */
+export function settingsForm(fields: Fields, submit: () => Promise<void>): HTMLFormElement {
+  form = fields;
+  const node = element('form');
+  const bar = element('div', 'bar');
+  bar.append(element('button', 'primary', t('Sichern', 'Save')));
+  node.append(fields.node, bar);
+  node.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void run(submit);
+  });
+  return node;
+}
+
+/** Stores only the settings whose field was changed here. The others may be newer than what the form shows. */
+export function saveSettings(fields: Fields, read: { readonly [K in keyof Settings]?: () => Settings[K] }, secrets: Readonly<Record<string, string>> = {}): Promise<void> {
+  const changed = Object.entries(read).filter(([name]) => fields.changed(name)).map(([name, value]) => [name, value()]);
+  return save(({ settings }) => ({ settings: { ...settings, ...Object.fromEntries(changed) } }), secrets);
+}
+
+/** Where things are, and whether the configuration came from the other device. */
+export function about(): HTMLElement[] {
+  const { adopted, path, log } = view;
+  const nodes = [element('p', 'path', path), element('p', 'path', log)];
+  if (adopted === null) return nodes;
+  const today = new Date(adopted).toDateString() === new Date().toDateString();
+  const time = (today ? timeOfDay : dayAndTime)(adopted);
+  return [element('small', 'adopted', t(`Konfiguration um ${time} vom anderen Gerät übernommen`, `Configuration taken over from the other device at ${time}`)), ...nodes];
 }
 
 /** For actions without a dialog that could show the error. */
@@ -77,9 +140,13 @@ export async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action();
   } catch (error) {
-    notice.textContent = String(error);
-    notice.hidden = false;
+    complain(error);
   }
+}
+
+export function complain(error: unknown): void {
+  notice.textContent = error instanceof Error ? error.message : String(error);
+  notice.hidden = false;
 }
 
 export function button(text: string, action: () => Promise<unknown>, title = ''): HTMLButtonElement {
@@ -94,6 +161,8 @@ export function button(text: string, action: () => Promise<unknown>, title = '')
 }
 
 function render(): void {
+  stale = false;
+  form = undefined;
   if (view.problem !== null) {
     const again = button(t('Neu laden', 'Reload'), async () => {
       await call('reload_config');
@@ -141,34 +210,46 @@ function listItem(title: string, text: string, ...buttons: HTMLElement[]): HTMLE
   return item;
 }
 
-/** A first click asks, a second one removes. */
+/** A first click asks, a second one acts. Anything else takes the question back. */
+export function askFirst(node: HTMLButtonElement, question: string, action: () => Promise<unknown>): void {
+  const text = node.textContent;
+  // WebKit gives a button no focus when it is clicked, so there may be no blur.
+  const elsewhere = (event: Event) => {
+    if (!node.contains(event.target as Node)) reset();
+  };
+  const reset = () => {
+    document.removeEventListener('pointerdown', elsewhere, true);
+    node.classList.remove('sure');
+    node.textContent = text;
+  };
+  node.addEventListener('click', () => {
+    if (node.classList.contains('sure')) {
+      reset();
+      return void run(action);
+    }
+    node.classList.add('sure');
+    node.textContent = question;
+    document.addEventListener('pointerdown', elsewhere, true);
+  });
+  node.addEventListener('blur', reset);
+}
+
 function removeButton(what: string, action: () => Promise<unknown>): HTMLButtonElement {
   const node = element('button', '', '✕');
   node.type = 'button';
   node.title = t(`${what} löschen`, `Delete ${what}`);
   node.setAttribute('aria-label', node.title);
-  node.addEventListener('click', () => {
-    if (node.classList.contains('sure')) return void run(action);
-    node.classList.add('sure');
-    node.textContent = t('Löschen?', 'Delete?');
-  });
-  node.addEventListener('blur', () => {
-    node.classList.remove('sure');
-    node.textContent = '✕';
-  });
+  askFirst(node, t('Löschen?', 'Delete?'), action);
   return node;
 }
 
 function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
   const { config } = view;
   const { entries } = config;
-  const edit = (entry: Entry) => editEntry(entry, config, view.secrets.includes(`check:${entry.id}`), (changed, secret) => {
-    // They may have changed while the dialog was open.
-    const { entries: all } = view.config;
+  const edit = (entry: Entry) => editEntry(entry, () => view.config, view.secrets.includes(`check:${entry.id}`), (changed, secret) => save(({ entries: all }) => {
     const known = all.some((it) => it.id === changed.id);
-    const next = known ? all.map((it) => (it.id === changed.id ? changed : it)) : [...all, changed];
-    return save({ entries: next }, secret ? { [`check:${changed.id}`]: secret } : {});
-  });
+    return { entries: known ? all.map((it) => (it.id === changed.id ? merged(entry, changed, it) : it)) : [...all, changed] };
+  }, secret ? { [`check:${changed.id}`]: secret } : {}));
 
   const create = async (kind: Kind, group: string, system = '') => {
     if (['grafana', 'loki'].includes(kind) && !config.grafana.length) {
@@ -199,7 +280,10 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
     return choice;
   };
   const instanceName = (id: string) => config.grafana.find((it) => it.id === id)?.name ?? '?';
-  const setPaused = (some: readonly Entry[], paused: boolean) => save({ entries: entries.map((it) => (some.includes(it) ? { ...it, paused } : it)) });
+  const setPaused = (some: readonly Entry[], paused: boolean) => {
+    const ids = some.map((it) => it.id);
+    return save(({ entries: all }) => ({ entries: all.map((it) => (ids.includes(it.id) ? { ...it, paused } : it)) }));
+  };
   const pause = (some: readonly Entry[]) => {
     const paused = some.every((it) => it.paused);
     return button(paused ? '▶' : '⏸', () => setPaused(some, !paused), paused ? t('Fortsetzen', 'Resume') : t('Pausieren', 'Pause'));
@@ -208,7 +292,7 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
     const item = listItem(
       entry.name, `${KIND_LABELS[entry.check.type]} · ${summary(entry.check, instanceName)}`, ...arrows, pause([entry]),
       button(t('Bearbeiten …', 'Edit …'), () => edit(entry)),
-      removeButton(entry.name, () => save({ entries: entries.filter((it) => it !== entry) })),
+      removeButton(entry.name, () => save(({ entries: all }) => ({ entries: all.filter((it) => it.id !== entry.id) }))),
     );
     item.prepend(picture(entry.system ? '' : entry.symbol, entry.check.type));
     item.classList.toggle('paused', entry.paused);
@@ -216,25 +300,26 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
   };
 
   const sections = outline(entries);
-  const saveSections = (next: readonly Section[]) => save({ entries: flat(next) });
-  return [bar, ...sections.map((section, at) => {
-    const { group, blocks } = section;
-    const saveBlocks = (next: readonly Block[]) => saveSections(sections.map((it) => (it === section ? { ...it, blocks: next } : it)));
+  const moveSection = (group: string, step: number) => save(({ entries: all }) => ({ entries: flat(shifted(outline(all), (it) => it.group === group, step)) }));
+  const changeBlocks = (group: string, change: (blocks: readonly Block[]) => readonly Block[]) =>
+    save(({ entries: all }) => ({ entries: flat(outline(all).map((it) => (it.group === group ? { ...it, blocks: change(it.blocks) } : it))) }));
+  return [bar, ...sections.map(({ group, blocks }, at) => {
     const node = element('section', 'group');
     const head = element('div', 'line');
     head.append(
-      element('h2', '', group || t('Ohne Gruppe', 'Without a group')), ...arrows(sections, at, saveSections),
+      element('h2', '', group || t('Ohne Gruppe', 'Without a group')), ...arrows(sections.length, at, (step) => moveSection(group, step)),
       button(t('Umbenennen …', 'Rename …'), () => renameGroup(group)), adder(group),
     );
     const list = element('ul', 'items');
     list.append(...blocks.map((block, index) => {
-      const move = arrows(blocks, index, saveBlocks);
+      const move = arrows(blocks.length, index, (step) => changeBlocks(group, (all) => shifted(all, (it) => it.key === block.key, step)));
       if (!block.system) return line(block.entries[0]!, move);
       const item = systemItem(block, move, pause(block.entries));
       if (opened.has(block.key)) {
         const checks = element('ul');
-        const saveChecks = (next: readonly Entry[]) => saveBlocks(blocks.map((it) => (it === block ? { ...it, entries: next } : it)));
-        checks.append(...block.entries.map((entry, place) => line(entry, arrows(block.entries, place, saveChecks))));
+        const moveCheck = (id: string, step: number) =>
+          changeBlocks(group, (all) => all.map((it) => (it.key === block.key ? { ...it, entries: shifted(it.entries, (check) => check.id === id, step) } : it)));
+        checks.append(...block.entries.map((entry, place) => line(entry, arrows(block.entries.length, place, (step) => moveCheck(entry.id, step)))));
         const last = element('li');
         last.append(adder(group, block.system));
         checks.append(last);
@@ -248,11 +333,11 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
 }
 
 /** Two buttons that move something within its list. */
-function arrows<T>(items: readonly T[], index: number, store: (next: T[]) => Promise<unknown>): HTMLElement[] {
-  const up = button('↑', () => store(moved(items, index, index - 1)), t('Nach oben', 'Move up'));
+function arrows(count: number, index: number, move: (step: number) => Promise<unknown>): HTMLElement[] {
+  const up = button('↑', () => move(-1), t('Nach oben', 'Move up'));
   up.disabled = index === 0;
-  const down = button('↓', () => store(moved(items, index, index + 1)), t('Nach unten', 'Move down'));
-  down.disabled = index === items.length - 1;
+  const down = button('↓', () => move(1), t('Nach unten', 'Move down'));
+  down.disabled = index === count - 1;
   return [up, down];
 }
 
@@ -286,7 +371,10 @@ function renameGroup(group: string): Promise<boolean> {
   fields.suggest('group', groupNames().filter((it) => it !== group));
   return formDialog(t('Gruppe', 'Group'), [fields.node], async () => {
     const name = fields.value('group');
-    await save({ entries: view.config.entries.map((entry) => (entry.group === group ? { ...entry, group: name } : entry)) });
+    await save(({ entries }) => {
+      if (!entries.some((entry) => entry.group === group)) throw new Error(t('Diese Gruppe gibt es nicht mehr.', 'This group is gone.'));
+      return { entries: entries.map((entry) => (entry.group === group ? { ...entry, group: name } : entry)) };
+    });
   });
 }
 
@@ -302,12 +390,12 @@ function editSystem(block: Block): Promise<boolean> {
   return formDialog('System', [fields.node, symbol.node], async () => {
     const change = { group: fields.value('group'), system: fields.value('system'), symbol: symbol.value(), dashboard: fields.value('dashboard') };
     if (opened.has(key)) opened.add(systemKey(change.group, change.system));
-    await save({ entries: changeSystem(view.config.entries, block, change) });
+    await save((config) => ({ entries: changeSystem(config.entries, block, change) }));
   });
 }
 
 function grafanaPanel(): HTMLElement[] {
-  const { grafana, entries } = view.config;
+  const { grafana } = view.config;
   const edit = (instance: Grafana) => {
     const holder = `grafana:${instance.id}`;
     const fields = new Fields();
@@ -320,11 +408,11 @@ function grafanaPanel(): HTMLElement[] {
     ));
     return formDialog('Grafana', [fields.node, hint], () => {
       const changed = { id: instance.id, name: fields.value('name'), url: fields.value('url') };
-      const all = view.config.grafana;
-      const known = all.some((it) => it.id === instance.id);
-      const next = known ? all.map((it) => (it.id === instance.id ? changed : it)) : [...all, changed];
       const token = fields.value('token');
-      return save({ grafana: next }, token ? { [holder]: token } : {});
+      return save(({ grafana: all }) => {
+        const known = all.some((it) => it.id === instance.id);
+        return { grafana: known ? all.map((it) => (it.id === instance.id ? changed : it)) : [...all, changed] };
+      }, token ? { [holder]: token } : {});
     });
   };
   const add = button(t('Hinzufügen …', 'Add …'), () => edit({ id: crypto.randomUUID(), name: '', url: 'https://' }));
@@ -336,12 +424,12 @@ function grafanaPanel(): HTMLElement[] {
     const token = view.secrets.includes(`grafana:${instance.id}`) ? '' : ` · ${t('Token fehlt', 'token is missing')}`;
     list.append(listItem(
       instance.name, instance.url + token, button(t('Bearbeiten …', 'Edit …'), () => edit(instance)),
-      removeButton(instance.name, async () => {
+      removeButton(instance.name, () => save(({ grafana: all, entries }) => {
         if (entries.some(({ check }) => (check.type === 'grafana' || check.type === 'loki') && check.instance === instance.id)) {
           throw t(`Einträge verwenden „${instance.name}“ noch.`, `Entries still use "${instance.name}".`);
         }
-        await save({ grafana: grafana.filter((it) => it !== instance) });
-      }),
+        return { grafana: all.filter((it) => it.id !== instance.id) };
+      })),
     ));
   }
   return [bar, grafana.length ? list : element('p', 'empty', t('Noch keine Instanz.', 'No instance yet.'))];

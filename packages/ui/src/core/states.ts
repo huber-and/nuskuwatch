@@ -93,6 +93,11 @@ export function timeOfDay(time: number): string {
   return new Date(time).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 }
 
+/** With the day, where the time alone could be that of another one. */
+export function dayAndTime(time: number): string {
+  return `${new Date(time).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })} ${timeOfDay(time)}`;
+}
+
 /** How many entries need attention. */
 export function title(entries: readonly EntryStatus[]): string {
   const problems = entries.filter((entry) => isProblem(entry.state)).length;

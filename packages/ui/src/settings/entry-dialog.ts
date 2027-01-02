@@ -41,8 +41,9 @@ export function dashboardField(fields: Fields, dashboard = ''): void {
   });
 }
 
-/** `save` gets the entry and a secret if one was entered. It throws to keep the dialog open. */
-export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save: (entry: Entry, secret: string | undefined) => Promise<void>): Promise<boolean> {
+/** `save` gets the entry and a secret if one was entered. It throws to keep the dialog open. `current` is asked again, as the configuration may change meanwhile. */
+export function editEntry(entry: Entry, current: () => Config, hasSecret: boolean, save: (entry: Entry, secret: string | undefined) => Promise<void>): Promise<boolean> {
+  const config = current();
   const general = new Fields();
   general.text('name', t('Name', 'Name'), entry.name, { required: true });
   general.text('group', t('Gruppe', 'Group'), entry.group, { placeholder: t('z. B. Prod', 'e.g. Prod') });
@@ -97,7 +98,7 @@ export function editEntry(entry: Entry, config: Config, hasSecret: boolean, save
     text: t('Testen', 'Test'),
     run: async (show) => {
       show(element('p', '', t('Wird geprüft …', 'Checking …')));
-      const outcome = await call('try_entry', { entry: read(), config, secret: secret() ?? null });
+      const outcome = await call('try_entry', { entry: read(), config: current(), secret: secret() ?? null });
       const line = element('p', 'outcome');
       const latency = outcome.latencyMs === null ? '' : ` (${outcome.latencyMs} ms)`;
       line.append(lamp(outcome.state), element('span', '', `${STATE_LABELS[outcome.state]}: ${outcome.message}${latency}`));
