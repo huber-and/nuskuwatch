@@ -18,6 +18,7 @@
 
 mod icons;
 mod nabuedit;
+mod remote;
 mod tray;
 mod updates;
 mod windows;
@@ -42,6 +43,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
+use remote::Pairing;
 use updates::Updates;
 
 pub type Monitoring = Arc<Monitor>;
@@ -100,6 +102,17 @@ fn apply(app: &AppHandle, config: Config) {
     publish(app);
     let _ = app.emit("config", ());
     updates::publish(app);
+    follow_remote(app);
+}
+
+fn follow_remote(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // The settings show it as well.
+        if let Err(error) = remote::follow_settings(&app).await {
+            eprintln!("nuskuwatch: {error}");
+        }
+    });
 }
 
 #[tauri::command]
@@ -247,6 +260,17 @@ async fn open_log(
     nabuedit::stream(program, title, tail, found, failed).await
 }
 
+/// What the user types into NuskuBoard. None while it may not open pages here.
+#[tauri::command]
+async fn pairing(app: AppHandle) -> Result<Option<Pairing>, String> {
+    remote::pairing(&app).await
+}
+
+#[tauri::command]
+async fn renew_pairing(app: AppHandle) -> Result<(), String> {
+    remote::renew_pairing(&app).await
+}
+
 /// Why logs cannot be shown, if so.
 #[tauri::command(async)]
 fn log_problem(monitor: tauri::State<Monitoring>) -> Option<String> {
@@ -390,6 +414,7 @@ fn main() {
         .manage(Published::default())
         .manage(ShownDashboard::default())
         .manage(Updates::default())
+        .manage(remote::Remote::default())
         .invoke_handler(tauri::generate_handler![
             language,
             status,
@@ -416,7 +441,9 @@ fn main() {
             updates,
             allow_updates,
             check_updates,
-            install_update
+            install_update,
+            pairing,
+            renew_pairing
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -452,6 +479,7 @@ fn main() {
             }
 
             tauri::async_runtime::spawn(updates::run(handle.clone()));
+            follow_remote(handle);
             let (publisher, teller) = (handle.clone(), handle.clone());
             tauri::async_runtime::spawn(monitor.run(
                 move || publish(&publisher),

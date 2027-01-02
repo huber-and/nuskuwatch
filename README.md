@@ -108,6 +108,8 @@ What a log check finds stays for an hour, or until you confirm it with **Seen**;
 
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
 - A system can name a Grafana dashboard. A tap on it shows the charts of that dashboard: lines and single values from Prometheus and the log lines of Loki, for the last hour or the time you choose with − and +, as often as the dashboard refreshes. The token needs no more than the role *Viewer*.
+- **Pages on your computer:** allow it in NuskuWatch under *Settings › General*. It then shows a name and a code to type into the general settings of NuskuBoard once. After that, the button with the screen
+  opens the page of a problem, or the dashboard behind the charts, in the browser of the computer. Both have to be in the same network and know the same entries. A firewall has to let NuskuWatch accept connections on port 47631.
 - Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
 - *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no
   secrets, so the tokens have to be entered on the iPad once. They are kept in its keychain.

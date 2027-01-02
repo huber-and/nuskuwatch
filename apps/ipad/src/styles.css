@@ -96,3 +96,9 @@ body.settings { display: flex; flex-direction: column; height: 100vh; }
 .picture { width: 24px; height: 24px; }
 .symbols label { min-width: 44px; height: 44px; font-size: 16px; }
 dialog { width: min(760px, calc(100vw - 48px)); }
+
+/* Pages on the computer */
+button.elsewhere { display: flex; align-items: center; justify-content: center; width: 44px; min-height: 36px; padding: 0; }
+button.elsewhere .picture { width: 22px; height: 22px; }
+.toast { position: fixed; right: 0; bottom: 18px; left: 0; z-index: 1; width: fit-content; max-width: 80%; margin: auto; padding: 10px 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--chrome); box-shadow: 0 4px 18px rgb(0 0 0 / 25%); font-size: 15px; }
+.toast[hidden] { display: none; }

@@ -72,7 +72,7 @@ export const mock = {
   status: { overall: 'down', mutedUntil: null, problem: null, entries } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '', remote: false, computer: 'mac.local' },
     grafana: [],
     entries: [
       { id: 'a', name: 'Erreichbar', group: 'Prod', system: 'Anmeldung', symbol: 'key', paused: false, link: '', check: { type: 'tcp', host: 'login.example.com', port: 443 } },
@@ -104,6 +104,9 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   },
   try_entry: () => mock.status.entries[0]!.outcome!,
   keep_awake: () => undefined,
+  open_on_computer: () => {
+    if (mock.refusal) throw mock.refusal;
+  },
   dashboard: ({ span }) => {
     if (typeof mock.charts === 'string') throw mock.charts;
     return chartsOf(span, mock.charts);

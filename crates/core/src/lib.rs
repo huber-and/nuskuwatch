@@ -25,6 +25,7 @@ pub mod live;
 pub mod monitor;
 mod notify;
 pub mod process;
+pub mod remote;
 pub mod secrets;
 pub mod session;
 pub mod state;

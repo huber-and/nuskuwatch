@@ -231,3 +231,28 @@ test('a dashboard shows its log, and what is unfolded stays so', async () => {
   await vi.waitFor(() => expect(details()).not.toBe(before));
   expect(details().open).toBe(true);
 });
+
+test('pages open on the computer, if there is one', async () => {
+  const mock = await open('dashboard', (it) => {
+    it.config.settings.computer = '';
+  });
+  expect(document.querySelector('.elsewhere')).toBeNull();
+  const [first] = mock.status.entries.filter((it) => it.state === 'down');
+  const again = await open('dashboard', (it) => {
+    it.config.settings.computer = 'mac.local';
+    it.status = { ...it.status, entries: [{ ...first!, link: 'https://grafana.example.com' }] };
+  });
+  const pages = () => again.calls.filter(([command]) => command === 'open_on_computer').map(([, args]) => args);
+  document.querySelector<HTMLButtonElement>('.cards .elsewhere')!.click();
+  await vi.waitFor(() => expect(text('.toast')).toBe('Am Computer geöffnet'));
+  expect(pages()).toEqual([{ request: { open: 'link', id: first!.id } }]);
+  again.refusal = 'mac.local antwortet nicht';
+  document.querySelector<HTMLButtonElement>('.cards .elsewhere')!.click();
+  await vi.waitFor(() => expect(text('.toast')).toBe('mac.local antwortet nicht'));
+  again.refusal = undefined;
+
+  await again.show({ entries: [{ ...first!, hasDashboard: true }] });
+  document.querySelector<HTMLButtonElement>('button.name')!.click();
+  document.querySelector<HTMLButtonElement>('.closer .elsewhere')!.click();
+  expect(pages().at(-1)).toEqual({ request: { open: 'dashboard', id: first!.id, span: 3600 } });
+});

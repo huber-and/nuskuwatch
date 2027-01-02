@@ -19,6 +19,6 @@
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Checks the servers in your own network that you have entered.</string>
+  <string>Checks the servers in your own network that you have entered, and opens pages on your computer.</string>
 </dict>
 </plist>

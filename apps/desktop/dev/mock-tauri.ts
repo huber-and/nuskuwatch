@@ -62,7 +62,7 @@ export const mock = {
   } as Status,
   config: {
     version: 1,
-    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '', kubeconfig: '', nabuedit: '' },
+    settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '', kubeconfig: '', nabuedit: '', remote: true, computer: '' },
     grafana: [{ id: 'g', name: 'Grafana', url: 'https://grafana.example.com' }],
     entries: [
       { id: 'a', name: 'Portal', group: 'Test', paused: false, link: '', check: { type: 'http', url: 'https://test.example.com', head: false, status: '', contains: '', jsonPath: 'status', jsonValue: 'UP', slowMs: 0, auth: 'bearer', user: '' } },
@@ -75,6 +75,7 @@ export const mock = {
   problem: null as string | null,
   secrets: ['grafana:g', 'check:a'],
   autostart: false,
+  code: '7K2M-Q4RT-9XWB-03HE',
   async switchAutostart(on: boolean): Promise<void> {
     mock.autostart = on;
     await emit('autostart', on);
@@ -115,6 +116,8 @@ const handlers: { [K in BackendCommand]: (args: Backend[K][0]) => Backend[K][1] 
   kube_contexts: () => ({ current: 'test', contexts: [{ name: 'test', namespace: 'default' }, { name: 'prod', namespace: 'shop' }] }),
   kube_namespaces: () => ['default', 'shop'],
   kube_workloads: () => [detail('api', 'ok', '2/2', { workload: 'deployment/api' }), detail('db', 'ok', '3/3', { workload: 'statefulset/db' })],
+  pairing: () => (mock.config.settings.remote ? { host: 'mac.local', code: mock.code } : null),
+  renew_pairing: () => void (mock.code = 'NEW0-NEW0-NEW0-NEW0'),
   show_settings: () => undefined,
   show_dashboard: ({ id }) => void mock.showDashboard(id),
   shown_dashboard: () => mock.shownDashboard,

@@ -17,6 +17,7 @@
  */
 
 import { locale, t } from '@nuskuwatch/ui/core/i18n';
+import { secretOptions } from '@nuskuwatch/ui/settings/entry-dialog';
 import { button, load, open, run, save, view } from '@nuskuwatch/ui/settings/page';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { Fields } from '@nuskuwatch/ui/ui/form';
@@ -79,6 +80,10 @@ function generalPanel(): HTMLElement[] {
     optional: true, placeholder: t('bis zur Bestätigung', 'until confirmed'),
   });
   fields.number('rotate', t('Gruppe wechseln nach Sekunden', 'Next group after seconds'), settings.rotate || undefined, 5, 3600, { optional: true, placeholder: t('nie', 'never') });
+  fields.text('computer', t('Computer zum Öffnen von Seiten', 'Computer to open pages on'), settings.computer, {
+    placeholder: 'mac.local', hint: t('Name und Code zeigt NuskuWatch dort unter „Allgemein“.', 'NuskuWatch shows the name and the code there under "General".'),
+  });
+  fields.text('code', t('Code des Computers', 'Code of the computer'), '', { ...secretOptions(view.secrets.includes('computer')), type: 'text' });
   const form = element('form');
   const bar = element('div', 'bar');
   bar.append(element('button', 'primary', t('Sichern', 'Save')));
@@ -86,7 +91,7 @@ function generalPanel(): HTMLElement[] {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void run(async () => {
-      await save({ settings: { ...settings, language: fields.value('language'), interval: fields.numberOf('interval')!, failures: fields.numberOf('failures')!, rotate: fields.numberOf('rotate') ?? 0, hold: fields.numberOf('hold') ?? 0 } });
+      await save({ settings: { ...settings, language: fields.value('language'), interval: fields.numberOf('interval')!, failures: fields.numberOf('failures')!, rotate: fields.numberOf('rotate') ?? 0, hold: fields.numberOf('hold') ?? 0, computer: fields.value('computer') } }, fields.value('code') ? { computer: fields.value('code') } : {});
       if ((await call('language')) !== locale()) location.reload();
     });
   });

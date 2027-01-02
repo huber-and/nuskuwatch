@@ -16,6 +16,7 @@
  * @author Andreas Huber
  */
 
+import imac from '@tabler/icons/outline/device-imac.svg?raw';
 import refresh from '@tabler/icons/outline/refresh.svg?raw';
 import settings from '@tabler/icons/outline/settings.svg?raw';
 import { t } from '@nuskuwatch/ui/core/i18n';
@@ -25,7 +26,7 @@ import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backen
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
 import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
-import { call, on } from '../platform/backend';
+import { call, on, type Page } from '../platform/backend';
 
 const content = document.getElementById('content')!;
 let status: Status;
@@ -47,6 +48,40 @@ let current: string | undefined;
 /** A system that is shown on its own, with its charts. */
 let opened: Closer | undefined;
 let turn: ReturnType<typeof setTimeout> | undefined;
+
+/** Whether pages can be opened on a computer. */
+let computer = false;
+/** What came of it. It does not go away with what is drawn anew. */
+const notice = element('p', 'toast');
+notice.setAttribute('role', 'status');
+notice.hidden = true;
+document.body.append(notice);
+let noticeEnd: ReturnType<typeof setTimeout> | undefined;
+
+function say(text: string, seconds: number): void {
+  notice.textContent = text;
+  notice.hidden = false;
+  clearTimeout(noticeEnd);
+  noticeEnd = setTimeout(() => (notice.hidden = true), seconds * 1000);
+}
+
+/** Opens a page on the computer. Most need a sign-in, which is there already. */
+function elsewhere(label: string, page: () => Page): HTMLButtonElement {
+  const node = button('', label, async () => {
+    node.disabled = true;
+    try {
+      await call('open_on_computer', { request: page() });
+      say(t('Am Computer geöffnet', 'Opened on the computer'), 3);
+    } catch (error) {
+      say(String(error), 10);
+    } finally {
+      node.disabled = false;
+    }
+  });
+  node.classList.add('elsewhere');
+  node.append(icon(imac));
+  return node;
+}
 
 /** Whether it is rather the iPad that is cut off than every single server. */
 function cutOff({ entries }: Status): boolean {
@@ -179,7 +214,8 @@ function look(system: System, id: string): void {
     render();
     scrollTo(0, top);
   };
-  opened = closer(system, id, back);
+  const charts = (span: () => number) => elsewhere(t('Dashboard am Computer öffnen', 'Open the dashboard on the computer'), () => ({ open: 'dashboard', id, span: span() }));
+  opened = closer(system, id, back, computer ? charts : undefined);
   clearTimeout(turn);
   render();
   scrollTo(0, 0);
@@ -199,6 +235,9 @@ function card(system: System): HTMLElement {
     message.append(words);
     if (system.several) words.append(symbol({ ...entry, symbol: '' }, entry.state), element('b', '', entry.name), ' · ');
     words.append(describe(entry));
+    if (computer && entry.link) {
+      message.append(elsewhere(t(`„${entry.name}“ am Computer öffnen`, `Open "${entry.name}" on the computer`), () => ({ open: 'link', id: entry.id })));
+    }
     if (entry.confirmable) {
       message.append(button(t('Gesehen', 'Seen'), t(`„${entry.name}“ als gesehen bestätigen`, `Confirm "${entry.name}" as seen`), () => call('confirm', { id: entry.id })));
     }
@@ -257,7 +296,9 @@ await on('status', (next) => {
   render();
 });
 status = await call('status');
-rotate = (await call('load_config')).config.settings.rotate;
+const { settings: chosen } = (await call('load_config')).config;
+rotate = chosen.rotate;
+computer = chosen.computer !== '';
 schedule(rotate);
 render();
 void call('keep_awake', { on: true });

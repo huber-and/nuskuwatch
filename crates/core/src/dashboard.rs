@@ -182,6 +182,22 @@ pub fn address<'a>(link: &str, instances: &'a [Grafana]) -> Result<(&'a Grafana,
         .ok_or_else(wrong)
 }
 
+/// The page of Grafana for the last `span` seconds.
+pub fn page(link: &str, instances: &[Grafana], span: i64) -> Option<String> {
+    address(link, instances).ok()?;
+    let mut url = Url::parse(link.trim()).ok()?;
+    let kept: Vec<_> = url.query_pairs().into_owned().collect();
+    let kept = kept
+        .iter()
+        .filter(|(name, _)| name != "from" && name != "to");
+    url.query_pairs_mut()
+        .clear()
+        .extend_pairs(kept)
+        .append_pair("from", &format!("now-{}s", span.max(60)))
+        .append_pair("to", "now");
+    Some(url.into())
+}
+
 /// It becomes part of a path.
 fn is_plain(uid: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
@@ -875,5 +891,23 @@ mod tests {
         let mut many: Vec<_> = (0..10).map(line).collect();
         assert_eq!((keep_highest(&mut many), many.len()), (2, 8));
         assert_eq!(many[0].name, "9");
+    }
+
+    #[test]
+    fn the_page_shows_the_same_time() {
+        let instances = [Grafana {
+            id: "g".into(),
+            name: "G".into(),
+            url: "https://g.example.com".into(),
+        }];
+        let link = "https://g.example.com/d/abc/shop?var-ns=a&from=now-6h&to=now";
+        assert_eq!(
+            page(link, &instances, 3600).unwrap(),
+            "https://g.example.com/d/abc/shop?var-ns=a&from=now-3600s&to=now"
+        );
+        assert_eq!(
+            page("https://other.example.com/d/abc", &instances, 60),
+            None
+        );
     }
 }

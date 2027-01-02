@@ -18,7 +18,7 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener.workspace = true
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-window-state = "2.5.1"
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"

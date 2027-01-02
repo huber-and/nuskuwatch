@@ -31,6 +31,7 @@ use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
 use crate::live::{Found, Tail};
 use crate::notify::Notices;
+use crate::remote;
 use crate::secrets::Secrets;
 use crate::state::{Outcome, State, Track};
 
@@ -366,6 +367,26 @@ impl Monitor {
         let (instance, address) = dashboard::address(link, &context.config.grafana)?;
         let (instance, token) = self.grafana(&instance.id, &context).await?;
         dashboard::load(&address, instance, token.as_deref(), span, now() / 1000).await
+    }
+
+    /// The address of those charts in Grafana.
+    pub fn dashboard_link(&self, id: &str, span: i64) -> Option<String> {
+        let config = self.config();
+        let entry = config.entries.iter().find(|it| it.id == id)?;
+        dashboard::page(&entry.dashboard, &config.grafana, span)
+    }
+
+    /// Asks the computer of the settings to open something.
+    pub async fn open_elsewhere(&self, request: &remote::Request) -> Result<(), String> {
+        let computer = self.config().settings.computer.trim().to_string();
+        let code = self.secret(config::COMPUTER.into(), &computer).await?;
+        let code = code.ok_or_else(|| {
+            t(
+                "Der Code für den Computer fehlt in den Einstellungen",
+                "The code for the computer is missing in the settings",
+            )
+        })?;
+        remote::ask(&computer, &code, request).await
     }
 
     pub fn mute(&self, until: Option<i64>) {

@@ -39,6 +39,9 @@ pub struct Config {
     pub entries: Vec<Entry>,
 }
 
+/// The holder of the code that lets NuskuBoard open pages on a computer.
+pub const COMPUTER: &str = "computer";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -59,6 +62,10 @@ pub struct Settings {
     pub kubectl: String,
     pub kubeconfig: String,
     pub nabuedit: String,
+    /// Whether NuskuBoard may open pages on this computer.
+    pub remote: bool,
+    /// The computer where NuskuBoard opens pages, such as `mac.local`.
+    pub computer: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +90,8 @@ impl Default for Settings {
             kubectl: String::new(),
             kubeconfig: String::new(),
             nabuedit: String::new(),
+            remote: false,
+            computer: String::new(),
         }
     }
 }
@@ -315,6 +324,9 @@ impl Config {
                 format!("The interval must be at least {MIN_INTERVAL} s and the failures at least 1"),
             ));
         }
+        if !self.settings.computer.trim().is_empty() {
+            host_name(self.settings.computer.trim())?;
+        }
         for entry in &self.entries {
             named(&entry.name, &entry.name)?;
             unique(&mut ids, format!("check:{}", entry.id))?;
@@ -341,7 +353,9 @@ impl Config {
             }
             _ => None,
         });
-        instances.chain(checks).collect()
+        let computer = self.settings.computer.trim();
+        let computer = (!computer.is_empty()).then(|| (COMPUTER.into(), computer.into()));
+        instances.chain(checks).chain(computer).collect()
     }
 }
 

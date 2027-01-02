@@ -110,6 +110,9 @@ button.words[aria-expanded='true'] strong::after { content: ' ▾'; }
 .words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .words span { color: var(--muted); font-size: 12px; }
+.pairing:not(:empty) { display: grid; justify-items: start; gap: 8px; margin: 12px 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.pairing dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
+.pairing dd { font-family: ui-monospace, monospace; font-weight: 600; -webkit-user-select: text; user-select: text; }
 .version { align-items: center; padding-top: 12px; border-top: 1px solid var(--border); }
 .settings form > .bar { margin-top: 14px; }
 

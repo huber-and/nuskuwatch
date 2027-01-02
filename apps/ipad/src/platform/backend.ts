@@ -18,10 +18,17 @@
 
 import { caller, listener, type SharedBackend, type SharedEvents } from '@nuskuwatch/ui/platform/backend';
 
+/** Of an entry. The computer takes the address from its own configuration. */
+export type Page =
+  | { readonly open: 'link'; readonly id: string }
+  | { readonly open: 'dashboard'; readonly id: string; readonly span: number };
+
 /** The commands of the Rust backend in `src-tauri/src/lib.rs`, with their arguments and result. */
 export interface Backend extends SharedBackend {
   /** The content of a `config.json`. */
   import_config: [{ text: string }, void];
+  /** Opens a page on the computer of the settings. */
+  open_on_computer: [{ request: Page }, void];
   /** Keeps the screen on. */
   keep_awake: [{ on: boolean }, void];
 }
@@ -33,5 +40,5 @@ export const on = listener<SharedEvents>();
 
 /** All command names, checked against `generate_handler!` in `src-tauri/src/lib.rs` by a test. */
 export const BACKEND_COMMANDS = Object.keys({
-  language: 1, status: 1, check_now: 1, confirm: 1, load_config: 1, reload_config: 1, save_config: 1, try_entry: 1, import_config: 1, keep_awake: 1, dashboard: 1,
+  language: 1, status: 1, check_now: 1, confirm: 1, load_config: 1, reload_config: 1, save_config: 1, try_entry: 1, import_config: 1, keep_awake: 1, dashboard: 1, open_on_computer: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

@@ -32,6 +32,12 @@ export interface Updates {
   readonly percent: number | null;
 }
 
+/** What the user types into NuskuBoard. */
+export interface Pairing {
+  readonly host: string;
+  readonly code: string;
+}
+
 export interface ConfigView extends SharedConfigView {
   readonly autostart: boolean;
 }
@@ -47,6 +53,10 @@ export interface Backend extends SharedBackend, KubeBackend {
   open_link: [{ id: string; detail: number | null }, void];
   open_log: [{ id: string; detail: number | null; zone: number }, void];
   log_problem: [void, string | null];
+  /** Null while NuskuBoard may not open pages here. */
+  pairing: [void, Pairing | null];
+  /** Makes a new code. The old one is of no use any more. */
+  renew_pairing: [void, void];
   show_settings: [void, void];
   /** Opens the window with the charts behind an entry. */
   show_dashboard: [{ id: string }, void];
@@ -78,5 +88,5 @@ export const on = listener<Events>();
 export const BACKEND_COMMANDS = Object.keys({
   language: 1, status: 1, check_now: 1, confirm: 1, mute: 1, load_config: 1, reload_config: 1, save_config: 1, set_autostart: 1,
   try_entry: 1, open_link: 1, open_log: 1, log_problem: 1, kube_contexts: 1, kube_namespaces: 1, kube_workloads: 1,
-  dashboard: 1, show_settings: 1, show_dashboard: 1, shown_dashboard: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1,
+  dashboard: 1, show_settings: 1, show_dashboard: 1, shown_dashboard: 1, hide_popover: 1, resize_popover: 1, updates: 1, allow_updates: 1, check_updates: 1, install_update: 1, pairing: 1, renew_pairing: 1,
 } satisfies Record<BackendCommand, 1>) as BackendCommand[];

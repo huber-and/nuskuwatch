@@ -105,7 +105,9 @@ pub fn import(
     text: &str,
     apply: impl FnOnce(Config),
 ) -> Result<(), String> {
-    let config = Config::parse(text)?;
+    let mut config = Config::parse(text)?;
+    // It belongs to this device. The other one is most likely that computer.
+    config.settings.computer = monitor.config().settings.computer;
     if monitor.problem().is_some() {
         config.save(path)?;
         apply(config);
@@ -194,8 +196,16 @@ mod tests {
         let monitor = Monitor::new(Ok(Config::parse(FILE).unwrap()), Secrets::new(true));
         let set = |server| monitor.secrets.set("grafana:g", server, Some("x"));
         set("https://g.example.com").unwrap();
+        let mut own = monitor.config();
+        own.settings.computer = "mac.local".into();
+        monitor.replace(own);
+        let computer = crate::config::COMPUTER;
+        monitor
+            .secrets
+            .set(computer, "mac.local", Some("x"))
+            .unwrap();
         import(&monitor, &path, FILE, |config| monitor.replace(config)).unwrap();
-        assert_eq!(view(&monitor, &path).secrets, ["grafana:g"]);
+        assert_eq!(view(&monitor, &path).secrets, [computer, "grafana:g"]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -44,9 +44,9 @@ export interface Closer {
 
 /**
  * A closer look at a system: the charts of its Grafana dashboard. `id` is the entry that names it.
- * `back` leads to the overview, where both share a window.
+ * `back` leads to the overview, where both share a window. `elsewhere` makes a button that shows the same seconds somewhere else.
  */
-export function closer(system: Pick<System, 'group' | 'name'>, id: string, back?: () => void): Closer {
+export function closer(system: Pick<System, 'group' | 'name'>, id: string, back?: () => void, elsewhere?: (span: () => number) => HTMLElement): Closer {
   const node = element('section', 'closer');
   const bar = element('div', 'bar');
   if (back) {
@@ -75,7 +75,7 @@ export function closer(system: Pick<System, 'group' | 'name'>, id: string, back?
       void load();
     });
   }
-  bar.append(words, less, span, more);
+  bar.append(words, ...(elsewhere ? [elsewhere(() => SPANS[chosen]! * 60)] : []), less, span, more);
   const panels = element('div', 'panels');
   node.append(bar, panels);
 

@@ -90,6 +90,10 @@ export interface Settings {
   kubectl: string;
   kubeconfig: string;
   nabuedit: string;
+  /** Whether NuskuBoard may open pages on this computer. */
+  remote: boolean;
+  /** The computer where NuskuBoard opens pages. Empty: none. */
+  computer: string;
 }
 
 export interface Grafana {

@@ -24,6 +24,7 @@ use nuskuwatch_core::config::{Config, Entry};
 use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::lang;
 use nuskuwatch_core::monitor::{Monitor, Status};
+use nuskuwatch_core::remote::Request;
 use nuskuwatch_core::secrets::Secrets;
 use nuskuwatch_core::session::{self, choose_language, ConfigView};
 use nuskuwatch_core::state::Outcome;
@@ -135,6 +136,15 @@ async fn dashboard(
     monitor.dashboard(&id, span).await
 }
 
+/// Opens a page on the computer of the settings.
+#[tauri::command]
+async fn open_on_computer(
+    monitor: tauri::State<'_, Monitoring>,
+    request: Request,
+) -> Result<(), String> {
+    monitor.open_elsewhere(&request).await
+}
+
 /// Keeps the screen on, so that the dashboard can be read from afar.
 #[tauri::command]
 fn keep_awake(app: AppHandle, on: bool) -> Result<(), String> {
@@ -175,6 +185,7 @@ pub fn run() {
             import_config,
             try_entry,
             dashboard,
+            open_on_computer,
             keep_awake
         ])
         .setup(|app| {

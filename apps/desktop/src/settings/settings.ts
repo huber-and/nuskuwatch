@@ -19,7 +19,7 @@
 import { locale, t } from '@nuskuwatch/ui/core/i18n';
 import type { Kind } from '@nuskuwatch/ui/platform/backend';
 import { KIND_LABELS } from '@nuskuwatch/ui/settings/checks';
-import { load, open, run, save, view } from '@nuskuwatch/ui/settings/page';
+import { button, load, open, run, save, view } from '@nuskuwatch/ui/settings/page';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { Fields } from '@nuskuwatch/ui/ui/form';
 import { call, on, type Updates } from '../platform/backend';
@@ -47,6 +47,7 @@ function generalPanel(): HTMLElement[] {
   });
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
   autostart = fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), startsAtLogin);
+  fields.tick('remote', t('NuskuBoard auf dem iPad darf hier Seiten öffnen', 'NuskuBoard on the iPad may open pages here'), settings.remote);
   if (supported) fields.tick('updates', t('Täglich nach neuen Versionen suchen', 'Look for new versions every day'), settings.updateCheck === 'on');
   fields.text('kubectl', 'kubectl', settings.kubectl, { placeholder: found });
   fields.text('kubeconfig', 'kubeconfig', settings.kubeconfig, { placeholder: '~/.kube/config' });
@@ -78,13 +79,34 @@ function generalPanel(): HTMLElement[] {
           kubectl: fields.value('kubectl'),
           kubeconfig: fields.value('kubeconfig'),
           nabuedit: fields.value('nabuedit'),
+          remote: fields.ticked('remote'),
+          // Only NuskuBoard uses it.
+          computer: settings.computer,
         },
       });
       if ((await call('language')) !== locale()) location.reload();
     });
   });
   showUpdates(updates!);
-  return [form, versionBar, element('p', 'path', view.path)];
+  const pairing = element('div', 'pairing');
+  if (settings.remote) void run(() => showPairing(pairing));
+  return [form, pairing, versionBar, element('p', 'path', view.path)];
+}
+
+/** What to type into NuskuBoard once. */
+async function showPairing(node: HTMLElement): Promise<void> {
+  const pairing = await call('pairing');
+  if (!pairing) return;
+  const list = element('dl');
+  list.append(element('dt', '', t('Computer', 'Computer')), element('dd', '', pairing.host), element('dt', '', 'Code'), element('dd', '', pairing.code));
+  const renew = button(t('Neuer Code', 'New code'), async () => {
+    await call('renew_pairing');
+    await showPairing(node);
+  });
+  node.replaceChildren(
+    element('p', '', t('Trage das in NuskuBoard unter „Allgemein“ ein. Beide Geräte müssen im selben Netz sein.', 'Enter this in NuskuBoard under "General". Both devices have to be in the same network.')),
+    list, renew,
+  );
 }
 
 function showUpdates(next: Updates): void {

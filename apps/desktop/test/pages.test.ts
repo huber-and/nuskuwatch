@@ -302,3 +302,15 @@ test('the settings follow the menu when the start at login is switched there', a
   button('Allgemein').click();
   expect(tick().checked).toBe(true);
 });
+
+test('NuskuBoard may open pages only after the user has allowed it', async () => {
+  const mock = await open('settings', (it) => (it.config.settings.remote = false));
+  button('Allgemein').click();
+  expect(called(mock, 'pairing')).toEqual([]);
+  mock.config.settings.remote = true;
+  button('Einträge').click();
+  button('Allgemein').click();
+  await vi.waitFor(() => expect(document.querySelector('.pairing')!.textContent).toContain('mac.local'));
+  button('Neuer Code').click();
+  await vi.waitFor(() => expect(document.querySelector('.pairing')!.textContent).toContain('NEW0-NEW0-NEW0-NEW0'));
+});
