@@ -177,6 +177,12 @@ impl Tail {
         self.entry(time, &format!("WARN  [NuskuWatch] {text}"))
     }
 
+    /// The minute of a time as NabuEdit takes it, such as `2027-01-02 15:04`.
+    pub fn minute(&self, time: i64) -> String {
+        let clock = self.clock(time.saturating_mul(1_000_000));
+        clock.replacen('T', " ", 1).chars().take(16).collect()
+    }
+
     /// Such as `2027-01-02T15:04:05.123+01:00`.
     fn clock(&self, time: i64) -> String {
         let at = OffsetDateTime::from_unix_timestamp_nanos(time.into());
@@ -300,6 +306,7 @@ mod tests {
             ]),
         ]);
         let mut tail = tail(url, "").await;
+        assert_eq!(tail.minute(NOW), "2027-01-15 09:00");
         let first = tail.first(None, NOW).await.unwrap();
         assert_eq!(
             first,

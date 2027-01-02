@@ -229,6 +229,7 @@ fn open_link(
 /// Shows the log in NabuEdit, from the moment something went wrong. `zone` is the offset of the local time in minutes.
 #[tauri::command]
 async fn open_log(
+    app: AppHandle,
     monitor: tauri::State<'_, Monitoring>,
     id: String,
     detail: Option<usize>,
@@ -241,7 +242,9 @@ async fn open_log(
     let live = monitor.live(&id, zone).await;
     let live = live.ok_or_else(|| t("Kein Log zugeordnet", "No log assigned"))?;
     let (title, tail, found) = live?;
-    nabuedit::stream(program, title, tail, found).await
+    let name = title.clone();
+    let failed = move |error: &str| tell(&app, &name, error);
+    nabuedit::stream(program, title, tail, found, failed).await
 }
 
 /// Why logs cannot be shown, if so.

@@ -98,10 +98,12 @@ pub async fn stream(
     title: String,
     mut tail: Tail,
     found: Option<Found>,
+    failed: impl Fn(&str) + Send + 'static,
 ) -> Result<(), String> {
     let first = tail.first(found, now()).await?;
+    let at = found.map(|it| tail.minute(it.from));
     let mut viewer = blocking(move || {
-        let mut viewer = Viewer::start(&program, &title)?;
+        let mut viewer = Viewer::start(&program, &title, at.as_deref())?;
         viewer.write(&first);
         let end = Instant::now() + REFUSAL;
         while Instant::now() < end {
@@ -121,7 +123,7 @@ pub async fn stream(
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if let Some(result) = open.ended() {
                     if let Err(error) = result {
-                        eprintln!("nuskuwatch: {error}");
+                        failed(&error);
                     }
                     return;
                 }
@@ -160,12 +162,13 @@ struct Viewer {
 }
 
 impl Viewer {
-    fn start(program: &Path, title: &str) -> Result<Self, String> {
+    fn start(program: &Path, title: &str, at: Option<&str>) -> Result<Self, String> {
         let mut command = Command::new(program);
         command
             .args(["--cli", "--log", "-"])
             // In one piece, since a title may begin with a minus.
             .arg(format!("--title={title}"))
+            .args(at.map(|it| format!("--at={it}")))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -268,17 +271,22 @@ mod tests {
         };
 
         let out = folder.join("out");
-        let reads = format!("read a; read b; echo \"$a $b $4\" > '{}'", out.display());
-        let mut viewer = Viewer::start(&script("reads", &reads), "Test › Shop").unwrap();
+        let reads = format!("read a; read b; echo \"$a $b $4 $5\" > '{}'", out.display());
+        let mut viewer = Viewer::start(
+            &script("reads", &reads),
+            "Test › Shop",
+            Some("2027-01-02 15:04"),
+        )
+        .unwrap();
         viewer.write("one\n");
         assert!(viewer.ended().is_none());
         viewer.write("two\n");
         assert_eq!(wait(&mut viewer), Ok(()));
         let read = std::fs::read_to_string(out).unwrap();
-        assert_eq!(read, "one two --title=Test › Shop\n");
+        assert_eq!(read, "one two --title=Test › Shop --at=2027-01-02 15:04\n");
 
         let old = "echo 'nabuedit: --title=x does not go with --log' >&2; exit 2";
-        let mut viewer = Viewer::start(&script("old", old), "x").unwrap();
+        let mut viewer = Viewer::start(&script("old", old), "x", None).unwrap();
         let error = wait(&mut viewer).unwrap_err();
         assert!(error.contains("NabuEdit") && !error.contains("--title"));
         // Must not take the app down.

@@ -84,7 +84,7 @@ agree, and only if its signature is valid. The app then starts again.
   finds, and shows the lines as a table: the time, a column for each label, the line.
 - **kubectl** is searched in the `PATH` and the usual folders, unless the settings name it. If a context asks for a sign-in, NuskuWatch leaves it alone until you choose *Check Now*,
   so that no login windows open in the background.
-- **The log of a Loki entry** opens in NabuEdit with *Log* and grows there every five seconds until you close its tab. It begins with what was found,
+- **The log of a Loki entry** opens in NabuEdit with *Log* and grows there every five seconds until you close its tab. It begins at what was found,
   followed by the last hour. It shows all lines of these logs, not only those that count, with the format of the link. At most 200 lines come at a time; where some are left out, a line says so. NuskuWatch does not write them to disk. This needs a NabuEdit that knows `--log -`.
 - **Logs of workloads** need a NabuEdit that knows `--log`. NabuEdit uses the kubeconfig of its own settings, so the context has to exist there too.
 - **Ping** uses the `ping` of the system. Many servers do not answer it although they work.
