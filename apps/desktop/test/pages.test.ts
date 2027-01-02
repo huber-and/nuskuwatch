@@ -324,3 +324,13 @@ test('the list says who checks, if NuskuBoard is connected', async () => {
   await mock.show({ board: null });
   expect(document.querySelector<HTMLElement>('.checker')!.hidden).toBe(true);
 });
+
+test('the list shows the line to NuskuBoard', async () => {
+  const mock = await open('popover', (it) => (it.status = { ...it.status, line: { connected: true, problem: null } }));
+  const title = () => document.querySelector<HTMLElement>('header .connection')?.title;
+  expect(title()).toBe('Mit NuskuBoard verbunden');
+  await mock.show({ line: { connected: false, problem: null } });
+  expect(title()).toBe('Nicht mit NuskuBoard verbunden');
+  await mock.show({ line: null });
+  expect(title()).toBeUndefined();
+});

@@ -23,6 +23,8 @@
 .popover { height: 100vh; overflow: hidden; border: 1px solid var(--border); }
 .popover #content { display: flex; flex-direction: column; height: 100%; }
 .popover header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; background: var(--chrome); border-bottom: 1px solid var(--border); }
+.popover header button { display: flex; padding: 3px 7px; }
+.popover header button .picture { width: 16px; height: 16px; }
 .popover h1 { flex: 1; font-size: 13px; }
 .popover .notice { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--border); }
 .popover .offer { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }

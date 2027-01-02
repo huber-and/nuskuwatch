@@ -49,6 +49,8 @@ const NOTE: i64 = 60_000;
 const SILENCE: i64 = 120_000;
 /// Until the board calls again after a pause of the computer, or until both have the same entries.
 const SOON: i64 = 15_000;
+/// The board calls every few seconds. After that much silence the line counts as broken.
+const QUIET: i64 = 20_000;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -78,6 +80,10 @@ struct Inner {
     notices: Notices,
     last_look: i64,
     board: Option<Board>,
+    /// When the board has called for the last time.
+    heard: Option<i64>,
+    /// On the board: whether the computer answers.
+    line: Option<Line>,
     /// Logs that the user has seen here, and when. NuskuBoard may not know yet.
     confirmed: HashMap<String, i64>,
     /// Counts the checks that were started.
@@ -171,6 +177,16 @@ pub struct Status {
     pub problem: Option<String>,
     /// Whether NuskuBoard does the checks. None if it is not connected at all.
     pub board: Option<bool>,
+    /// The line to the other device, if there is one. None if none is set up.
+    pub line: Option<Line>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    pub connected: bool,
+    /// Why not, if that is known.
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -421,6 +437,7 @@ impl Monitor {
     /// NuskuBoard has called. `same` says whether both have the same entries.
     pub fn hear(&self, same: bool, programs: bool, told: Vec<Told>, now: i64, news: &mut News) {
         let mut inner = self.inner.lock().unwrap();
+        inner.heard = Some(now);
         if same {
             let current = inner.board.take().filter(|it| it.until > now);
             let mut board = current.unwrap_or_else(|| Board {
@@ -450,6 +467,12 @@ impl Monitor {
         board.asked.extend(news.check.iter().cloned());
         let confirmed = inner.confirmed.iter();
         news.confirmed = confirmed.map(|(id, at)| (id.clone(), *at)).collect();
+    }
+
+    /// On the board: how the last call went. None without a computer.
+    pub fn note_line(&self, line: Option<Line>) {
+        self.inner.lock().unwrap().line = line;
+        self.wake.notify_one();
     }
 
     #[cfg(test)]
@@ -548,6 +571,7 @@ impl Monitor {
                 .settings
                 .remote
                 .then(|| inner.hears_board(now())),
+            line: inner.line(now()),
         }
     }
 
@@ -634,7 +658,14 @@ impl Monitor {
         publish: impl Fn() + Clone + Send + Sync + 'static,
         tell: impl Fn(&str, &str),
     ) {
+        let mut line = None;
         loop {
+            // Nothing else may tell that the other device is silent.
+            let current = self.inner.lock().unwrap().line(now());
+            if line != current {
+                line = current;
+                publish();
+            }
             self.write_notes(now()).await;
             let (due, messages) = self.look(now());
             for (title, text) in &messages {
@@ -992,6 +1023,18 @@ fn fresh(now: i64) -> u64 {
 }
 
 impl Inner {
+    fn line(&self, now: i64) -> Option<Line> {
+        if !self.config.settings.remote {
+            return self.line.clone();
+        }
+        // The clock may have been set back.
+        let recent = |at: i64| (now - at).abs() < QUIET;
+        Some(Line {
+            connected: self.heard.is_some_and(recent),
+            problem: None,
+        })
+    }
+
     fn hears_board(&self, now: i64) -> bool {
         self.board.as_ref().is_some_and(|it| it.until > now)
     }
@@ -1210,7 +1253,19 @@ mod tests {
             }
             keys
         };
+        let connected = || monitor.status().line.unwrap().connected;
+        assert!(!connected());
         assert_eq!(hear(false, now).run, 0);
+        assert!(connected());
+        assert!(
+            !monitor
+                .inner
+                .lock()
+                .unwrap()
+                .line(now + QUIET)
+                .unwrap()
+                .connected
+        );
         let run = hear(true, now).run;
         assert!(run > 0);
         // The board cannot start kubectl.

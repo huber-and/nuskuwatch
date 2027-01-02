@@ -256,3 +256,14 @@ test('pages open on the computer, if there is one', async () => {
   document.querySelector<HTMLButtonElement>('.closer .elsewhere')!.click();
   expect(pages().at(-1)).toEqual({ request: { open: 'dashboard', id: first!.id, span: 3600 } });
 });
+
+test('the header shows the line to NuskuWatch and says what is wrong', async () => {
+  const mock = await open('dashboard', (it) => (it.status = { ...it.status, line: null }));
+  const node = () => document.querySelector<HTMLButtonElement>('header .connection');
+  expect(node()).toBeNull();
+  await mock.show({ line: { connected: true, problem: null } });
+  expect(node()!.classList).toContain('connected');
+  await mock.show({ line: { connected: false, problem: 'Der Code stimmt nicht' } });
+  node()!.click();
+  expect(text('.toast')).toContain('Der Code stimmt nicht');
+});

@@ -77,6 +77,8 @@ export interface Status {
   readonly problem: string | null;
   /** Whether NuskuBoard does the checks. Null if it is not connected at all. */
   readonly board?: boolean | null;
+  /** The line to the other device. Null if none is set up. */
+  readonly line?: { readonly connected: boolean; readonly problem: string | null } | null;
 }
 
 export interface Settings {

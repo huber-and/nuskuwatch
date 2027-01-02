@@ -29,11 +29,12 @@ use aws_lc_rs::digest;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Entry, Grafana};
-use crate::monitor::{now, Monitor, Reading};
+use crate::monitor::{self, now, Monitor, Reading};
 use crate::remote::{self, Message, Reply};
 use crate::state::Track;
 
 const CALL: Duration = Duration::from_secs(3);
+const MORE: Duration = Duration::from_millis(100);
 /// The computer may be off for hours.
 const CALL_AGAIN: Duration = Duration::from_secs(15);
 
@@ -255,15 +256,34 @@ impl Line {
 /// Keeps the computer of the settings up to date, if there is one, until the app ends.
 pub async fn run(monitor: Arc<Monitor>, store: impl Fn(Config) -> Result<(), String>) {
     let mut line = Line::default();
+    let mut failed = false;
     loop {
-        let wait = match call(&monitor, &mut line, &store).await {
-            Ok(true) => Duration::from_millis(100),
-            Ok(false) => CALL,
-            Err(_) => {
+        let wanted = !monitor.config().settings.computer.trim().is_empty();
+        let called = if wanted {
+            call(&monitor, &mut line, &store).await
+        } else {
+            Ok(false)
+        };
+        let (wait, problem) = match called {
+            Ok(more) => {
+                failed = false;
+                (if more { MORE } else { CALL }, None)
+            }
+            // A single call may get lost.
+            Err(_) if !failed => {
+                failed = true;
+                tokio::time::sleep(CALL).await;
+                continue;
+            }
+            Err(error) => {
                 line = Line::default();
-                CALL_AGAIN
+                (CALL_AGAIN, Some(error))
             }
         };
+        monitor.note_line(wanted.then(|| monitor::Line {
+            connected: problem.is_none(),
+            problem,
+        }));
         tokio::time::sleep(wait).await;
     }
 }

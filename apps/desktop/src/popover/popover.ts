@@ -16,12 +16,16 @@
  * @author Andreas Huber
  */
 
+import ipadCheck from '@tabler/icons/outline/device-ipad-check.svg?raw';
+import ipadX from '@tabler/icons/outline/device-ipad-x.svg?raw';
+import refresh from '@tabler/icons/outline/refresh.svg?raw';
+import settings from '@tabler/icons/outline/settings.svg?raw';
 import { t } from '@nuskuwatch/ui/core/i18n';
 import { describe, grouped, isProblem, STATE_LABELS, timeOfDay, title as titleOf, type System } from '@nuskuwatch/ui/core/states';
 import type { Detail, EntryStatus, Status } from '@nuskuwatch/ui/platform/backend';
 import { element } from '@nuskuwatch/ui/ui/dom';
 import { lamp } from '@nuskuwatch/ui/ui/lamp';
-import { picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
+import { icon, picture, symbol, systemSymbol } from '@nuskuwatch/ui/ui/symbol';
 import { call, on, type Updates } from '../platform/backend';
 import { installHint, installLabel, updateText } from '../ui/updates';
 
@@ -68,15 +72,34 @@ async function run(action: () => unknown): Promise<void> {
   fit();
 }
 
+function iconButton(svg: string, title: string, action: () => unknown): HTMLButtonElement {
+  const node = button('', title, action);
+  node.setAttribute('aria-label', title);
+  node.append(icon(svg));
+  return node;
+}
+
+/** The line to NuskuBoard. */
+function connection(connected: boolean): HTMLElement {
+  const node = icon(connected ? ipadCheck : ipadX);
+  node.classList.add('connection', connected ? 'connected' : 'broken');
+  node.title = connected ? t('Mit NuskuBoard verbunden', 'Connected with NuskuBoard') : t('Nicht mit NuskuBoard verbunden', 'Not connected with NuskuBoard');
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', node.title);
+  return node;
+}
+
 function render(): void {
-  const { entries, mutedUntil, problem, overall } = status;
+  const { entries, mutedUntil, problem, overall, line } = status;
   const mute = mutedUntil
     ? button(t(`Stumm bis ${timeOfDay(mutedUntil)}`, `Muted until ${timeOfDay(mutedUntil)}`), t('Meldungen wieder zeigen', 'Show notifications again'), () => call('mute', { until: null }))
     : undefined;
+  const check = iconButton(refresh, t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null }));
+  check.classList.toggle('busy', entries.some((entry) => entry.checking));
   head.replaceChildren(
     lamp(overall), element('h1', '', titleOf(entries)), ...(mute ? [mute] : []),
-    button(t('Prüfen', 'Check'), t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null })),
-    button('⚙', t('Einstellungen', 'Settings'), () => call('show_settings')),
+    ...(line ? [connection(line.connected)] : []), check,
+    iconButton(settings, t('Einstellungen', 'Settings'), () => call('show_settings')),
   );
 
   checker.hidden = status.board == null;

@@ -69,7 +69,7 @@ export const mock = {
   calls: [] as Array<[string, unknown]>,
   /** Set to make every change of the configuration fail. */
   refusal: undefined as string | undefined,
-  status: { overall: 'down', mutedUntil: null, problem: null, entries } as Status,
+  status: { overall: 'down', mutedUntil: null, problem: null, line: { connected: true, problem: null }, entries } as Status,
   config: {
     version: 1,
     settings: { language: 'system', interval: 60, failures: 2, notifications: true, rotate: 20, hold: 60, updateCheck: 'off', kubectl: '/opt/kubectl', kubeconfig: '', nabuedit: '', remote: false, computer: 'mac.local' },

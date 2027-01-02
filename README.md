@@ -119,7 +119,7 @@ Turn on *Connect with NuskuBoard* in NuskuWatch under *Settings › General*. It
 Both have to be in the same network, and a firewall has to let NuskuWatch accept connections on port 47631. From then on:
 
 - **NuskuBoard checks for both.** NuskuWatch takes over what it finds within seconds, with its own notifications. If the board is silent for two minutes, NuskuWatch
-  checks by itself until the board is back. It always checks workloads of Kubernetes by itself. The list says at the bottom who checks.
+  checks by itself until the board is back. It always checks workloads of Kubernetes by itself. The list says at the bottom who checks, and the symbol of the other device at the top of both apps whether they are connected.
 - **Seen** and *Check now* work on both.
 - **Both have the same entries, Grafana instances, interval, failures and time for log findings.** A change on one device reaches the other one. If both were changed meanwhile, or when they are
   connected for the first time, the board wins, and NuskuWatch keeps its old configuration as `config.before-sync.json`. A board without entries takes those of NuskuWatch.

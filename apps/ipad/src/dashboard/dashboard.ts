@@ -16,6 +16,8 @@
  * @author Andreas Huber
  */
 
+import imacCheck from '@tabler/icons/outline/device-imac-check.svg?raw';
+import imacX from '@tabler/icons/outline/device-imac-x.svg?raw';
 import imac from '@tabler/icons/outline/device-imac.svg?raw';
 import refresh from '@tabler/icons/outline/refresh.svg?raw';
 import settings from '@tabler/icons/outline/settings.svg?raw';
@@ -111,6 +113,15 @@ function render(): void {
   content.replaceChildren(header(shown, lost), ...(opened ? [opened.node] : body(shown, lost)));
 }
 
+/** The line to NuskuWatch. A tap says it in words. */
+function lineButton({ connected, problem }: NonNullable<Status['line']>): HTMLButtonElement {
+  const label = connected ? t('Mit NuskuWatch verbunden', 'Connected with NuskuWatch') : t('Nicht mit NuskuWatch verbunden', 'Not connected with NuskuWatch');
+  const node = button('', label, () => say(problem ? `${label}: ${problem}` : label, problem ? 10 : 3));
+  node.classList.add('connection', connected ? 'connected' : 'broken');
+  node.append(icon(connected ? imacCheck : imacX));
+  return node;
+}
+
 function header({ entries, overall }: Status, lost: boolean): HTMLElement {
   const head = element('header');
   const words = element('div', 'words');
@@ -128,7 +139,7 @@ function header({ entries, overall }: Status, lost: boolean): HTMLElement {
   setup.append(icon(settings));
   check.classList.toggle('busy', entries.some((entry) => entry.checking));
   head.append(
-    lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), check, setup,
+    lamp(lost ? 'unknown' : overall), words, element('time', '', timeOfDay(Date.now())), ...(status.line ? [lineButton(status.line)] : []), check, setup,
   );
   return head;
 }

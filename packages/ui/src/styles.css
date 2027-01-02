@@ -68,6 +68,8 @@ button.sure { border-color: var(--down); color: var(--down); }
 .lamp.warning { color: var(--warning); }
 .lamp.down { color: var(--down); }
 .picture { position: relative; display: inline-flex; flex: none; width: 18px; height: 18px; }
+.connection.connected { color: var(--ok); }
+.connection.broken { color: var(--down); }
 .picture > svg:first-child { width: 100%; height: 100%; }
 .symbol { color: var(--muted); }
 .symbol.ok { color: var(--ok); }
