@@ -189,6 +189,28 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    #[tokio::test]
+    async fn the_code_of_the_computer_is_found_again() {
+        let folder = folder("computer");
+        let path = folder.join("config.json");
+        let monitor = Monitor::new(Ok(Config::default()), Secrets::new(true));
+        let mut config = Config::default();
+        // Nobody has this name, so it gets as far as the network.
+        config.settings.computer = "computer.invalid".into();
+        let request = crate::remote::Request::Link { id: "a".into() };
+        save(&monitor, &path, config.clone(), &HashMap::new(), |it| {
+            monitor.replace(it)
+        })
+        .unwrap();
+        let missing = monitor.open_elsewhere(&request).await.unwrap_err();
+        assert!(!missing.contains("computer.invalid"));
+        let code = HashMap::from([(crate::config::COMPUTER.into(), crate::remote::new_code())]);
+        save(&monitor, &path, config, &code, |it| monitor.replace(it)).unwrap();
+        let error = monitor.open_elsewhere(&request).await.unwrap_err();
+        assert!(error.contains("computer.invalid"), "{error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn an_instance_that_stays_keeps_its_token() {
         let folder = folder("token");

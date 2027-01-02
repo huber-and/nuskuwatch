@@ -379,7 +379,9 @@ impl Monitor {
     /// Asks the computer of the settings to open something.
     pub async fn open_elsewhere(&self, request: &remote::Request) -> Result<(), String> {
         let computer = self.config().settings.computer.trim().to_string();
-        let code = self.secret(config::COMPUTER.into(), &computer).await?;
+        let code = self
+            .secret(config::COMPUTER.into(), computer.clone())
+            .await?;
         let code = code.ok_or_else(|| {
             t(
                 "Der Code für den Computer fehlt in den Einstellungen",
@@ -673,7 +675,8 @@ impl Monitor {
                 let secret = if http.auth == Auth::None {
                     Ok(None)
                 } else {
-                    self.secret(format!("check:{}", first.id), &http.url).await
+                    self.secret(format!("check:{}", first.id), origin(&http.url))
+                        .await
                 };
                 match secret {
                     Ok(secret) => (
@@ -716,13 +719,15 @@ impl Monitor {
         context: &'a Context,
     ) -> Result<(&'a Grafana, Option<String>), String> {
         let instance = context.config.instance(id).ok_or("Grafana?")?;
-        let token = self.secret(format!("grafana:{id}"), &instance.url).await?;
+        let token = self
+            .secret(format!("grafana:{id}"), origin(&instance.url))
+            .await?;
         Ok((instance, token))
     }
 
     /// The system may ask the user first. The other checks must not wait for that.
-    async fn secret(&self, holder: String, address: &str) -> Result<Option<String>, String> {
-        let (secrets, server) = (self.secrets.clone(), origin(address));
+    async fn secret(&self, holder: String, server: String) -> Result<Option<String>, String> {
+        let secrets = self.secrets.clone();
         let found = blocking(move || secrets.get(&holder, &server)).await;
         found.map_err(|error| {
             t(
