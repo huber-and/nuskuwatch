@@ -65,7 +65,7 @@ pub fn run_with_helpers(
 }
 
 #[cfg(windows)]
-fn hide_console(command: &mut Command) {
+pub fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW: a console would flash up for every call.
     command.creation_flags(0x0800_0000);

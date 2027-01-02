@@ -17,16 +17,24 @@
 //! Shows logs in NabuEdit through its terminal command.
 
 use std::env;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nuskuwatch_core::config::Log;
 use nuskuwatch_core::lang::t;
+use nuskuwatch_core::live::{Found, Tail};
+use nuskuwatch_core::monitor::blocking;
 use nuskuwatch_core::process::{self, expand_home};
 
 /// NabuEdit asks the cluster first and then waits up to 20 seconds for its window.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// An old NabuEdit refuses at once.
+const REFUSAL: Duration = Duration::from_millis(1500);
+/// How long to wait before looking for new lines, and at most after failures.
+const PAUSE: Duration = Duration::from_secs(5);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 pub fn find(configured: &str) -> Result<PathBuf, String> {
     let configured = configured.trim();
@@ -59,15 +67,21 @@ pub fn show(program: &Path, log: &Log, seconds: Option<i64>) -> Result<(), Strin
     if finished.status.success() {
         return Ok(());
     }
-    if finished.stderr.contains("unknown option --log") {
-        return Err(t(
-            "Dieses NabuEdit ist zu alt, um Logs von außen zu öffnen. Bitte aktualisieren.",
-            "This NabuEdit is too old to open logs from outside. Please update it.",
+    Err(problem(&finished.stderr))
+}
+
+/// What NabuEdit says when it ends with a failure.
+fn problem(stderr: &str) -> String {
+    let too_old = ["unknown option --log", "does not go with --log"];
+    if too_old.iter().any(|it| stderr.contains(it)) {
+        return t(
+            "Dieses NabuEdit ist zu alt, um dieses Log zu öffnen. Bitte aktualisieren.",
+            "This NabuEdit is too old to open this log. Please update it.",
         )
-        .into());
+        .into();
     }
-    let line = finished.stderr.lines().next().unwrap_or_default().trim();
-    Err(if line.is_empty() {
+    let line = stderr.lines().next().unwrap_or_default().trim();
+    if line.is_empty() {
         t(
             "NabuEdit konnte das Log nicht öffnen",
             "NabuEdit could not open the log",
@@ -75,7 +89,120 @@ pub fn show(program: &Path, log: &Log, seconds: Option<i64>) -> Result<(), Strin
         .into()
     } else {
         line.into()
+    }
+}
+
+/// Shows the log as it grows. Returns once it is shown, and goes on until its tab is closed.
+pub async fn stream(
+    program: PathBuf,
+    title: String,
+    mut tail: Tail,
+    found: Option<Found>,
+) -> Result<(), String> {
+    let first = tail.first(found, now()).await?;
+    let mut viewer = blocking(move || {
+        let mut viewer = Viewer::start(&program, &title)?;
+        viewer.write(&first);
+        let end = Instant::now() + REFUSAL;
+        while Instant::now() < end {
+            if let Some(result) = viewer.ended() {
+                return result.map(|()| None);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok::<_, String>(Some(viewer))
     })
+    .await?;
+    tauri::async_runtime::spawn(async move {
+        let mut pause = PAUSE;
+        while let Some(mut open) = viewer.take() {
+            let end = Instant::now() + pause;
+            while Instant::now() < end {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if let Some(result) = open.ended() {
+                    if let Err(error) = result {
+                        eprintln!("nuskuwatch: {error}");
+                    }
+                    return;
+                }
+            }
+            let text = match tail.next(now()).await {
+                Ok(text) => {
+                    pause = PAUSE;
+                    text
+                }
+                Err(error) => {
+                    eprintln!("nuskuwatch: {error}");
+                    pause = (pause * 2).min(LONGEST_PAUSE);
+                    String::new()
+                }
+            };
+            // A full pipe makes it wait.
+            viewer = blocking(move || {
+                open.write(&text);
+                Some(open)
+            })
+            .await;
+        }
+    });
+    Ok(())
+}
+
+fn now() -> i64 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    time.unwrap_or_default().as_millis() as i64
+}
+
+/// The command of NabuEdit that reads lines. It ends when the tab is closed.
+struct Viewer {
+    child: Child,
+    lines: Option<ChildStdin>,
+}
+
+impl Viewer {
+    fn start(program: &Path, title: &str) -> Result<Self, String> {
+        let mut command = Command::new(program);
+        command
+            .args(["--cli", "--log", "-"])
+            // In one piece, since a title may begin with a minus.
+            .arg(format!("--title={title}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        process::hide_console(&mut command);
+        let started = command.spawn();
+        let mut child = started.map_err(|error| format!("NabuEdit: {error}"))?;
+        let lines = child.stdin.take();
+        Ok(Self { child, lines })
+    }
+
+    /// When it cannot be written any more, the command is about to end.
+    fn write(&mut self, text: &str) {
+        if let Some(lines) = &mut self.lines {
+            let written = lines.write_all(text.as_bytes());
+            if written.and_then(|()| lines.flush()).is_err() {
+                self.lines = None;
+            }
+        }
+    }
+
+    /// How it ended, if it did.
+    fn ended(&mut self) -> Option<Result<(), String>> {
+        let status = match self.child.try_wait() {
+            Ok(None) => return None,
+            Ok(Some(status)) => status,
+            Err(error) => return Some(Err(format!("NabuEdit: {error}"))),
+        };
+        if status.success() {
+            return Some(Ok(()));
+        }
+        let mut said = Vec::new();
+        if let Some(stderr) = self.child.stderr.take() {
+            let _ = stderr.take(4096).read_to_end(&mut said);
+        }
+        Some(Err(problem(&String::from_utf8_lossy(&said))))
+    }
 }
 
 fn arguments(log: &Log, seconds: Option<i64>) -> Vec<String> {
@@ -119,6 +246,44 @@ mod tests {
             path: "/a b.log".into(),
         };
         assert_eq!(arguments(&log, None), ["--cli", "--log", "/a b.log"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hands_over_lines_until_the_viewer_ends() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = env::temp_dir().join(format!("nuskuwatch-viewer-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = |name: &str, text: &str| {
+            let path = folder.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let wait = |viewer: &mut Viewer| loop {
+            if let Some(result) = viewer.ended() {
+                return result;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        let out = folder.join("out");
+        let reads = format!("read a; read b; echo \"$a $b $4\" > '{}'", out.display());
+        let mut viewer = Viewer::start(&script("reads", &reads), "Test › Shop").unwrap();
+        viewer.write("one\n");
+        assert!(viewer.ended().is_none());
+        viewer.write("two\n");
+        assert_eq!(wait(&mut viewer), Ok(()));
+        let read = std::fs::read_to_string(out).unwrap();
+        assert_eq!(read, "one two --title=Test › Shop\n");
+
+        let old = "echo 'nabuedit: --title=x does not go with --log' >&2; exit 2";
+        let mut viewer = Viewer::start(&script("old", old), "x").unwrap();
+        let error = wait(&mut viewer).unwrap_err();
+        assert!(error.contains("NabuEdit") && !error.contains("--title"));
+        // Must not take the app down.
+        viewer.write("more\n");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod config;
 pub mod dashboard;
 pub mod kubectl;
 pub mod lang;
+pub mod live;
 pub mod monitor;
 mod notify;
 pub mod process;

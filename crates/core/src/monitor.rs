@@ -29,6 +29,7 @@ use crate::config::{self, origin, Auth, Check, Config, Entry, Grafana, Log};
 use crate::dashboard::{self, Dashboard};
 use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
+use crate::live::{Found, Tail};
 use crate::notify::Notices;
 use crate::secrets::Secrets;
 use crate::state::{Outcome, State, Track};
@@ -428,6 +429,43 @@ impl Monitor {
         Some((configured().or_else(workload)?, seconds))
     }
 
+    /// The log of an entry that counts lines in Loki, and what was found there. None for any other entry.
+    pub async fn live(
+        &self,
+        id: &str,
+        zone: i32,
+    ) -> Option<Result<(String, Tail, Option<Found>), String>> {
+        let context = Context::new(self.config());
+        let entry = context.config.entries.iter().find(|it| it.id == id)?;
+        let Check::Loki(loki) = &entry.check else {
+            return None;
+        };
+        let found = self.found(id, i64::from(loki.minutes) * 60_000);
+        let parts = [&entry.group, &entry.system, &entry.name];
+        let parts: Vec<_> = parts.into_iter().filter(|it| !it.is_empty()).collect();
+        let title = parts.iter().map(|it| it.as_str()).collect::<Vec<_>>();
+        let opened = async {
+            let (instance, token) = self.grafana(&loki.instance, &context).await?;
+            let tail = Tail::open(instance.clone(), token, loki.clone(), zone).await?;
+            Ok((title.join(" › "), tail, found))
+        };
+        Some(opened.await)
+    }
+
+    fn found(&self, id: &str, length: i64) -> Option<Found> {
+        let inner = self.inner.lock().unwrap();
+        let track = inner.tracks.get(id)?;
+        let last = track.last.as_ref()?;
+        if !matches!(last.state, State::Down | State::Warning) {
+            return None;
+        }
+        let to = last.at.or(last.read_to)?;
+        Some(Found {
+            from: to - length,
+            to,
+        })
+    }
+
     /// Looks for something to do until the app ends. `publish` runs after every change, `tell` for every message.
     pub async fn run(
         self: Arc<Self>,
@@ -805,7 +843,7 @@ impl Inner {
             unconfirmed: track.is_some_and(Track::is_unconfirmed),
             outcome,
             link: self.link_of(entry),
-            has_log: entry.log.is_some() || only_workload,
+            has_log: entry.log.is_some() || only_workload || matches!(entry.check, Check::Loki(_)),
             has_dashboard: !entry.dashboard.is_empty(),
             confirmable: !entry.paused
                 && self

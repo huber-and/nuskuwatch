@@ -45,8 +45,8 @@ const DAY: i64 = 24 * 60 * 60_000;
 const LINKED: usize = 100;
 
 #[derive(Debug, Deserialize)]
-struct Source {
-    uid: String,
+pub struct Source {
+    pub uid: String,
     name: String,
     #[serde(rename = "type")]
     kind: String,
@@ -150,11 +150,11 @@ async fn count_and_judge(
     Ok(outcome)
 }
 
-fn nanoseconds(time: i64) -> String {
+pub fn nanoseconds(time: i64) -> String {
     (time * 1_000_000).to_string()
 }
 
-async fn ask(
+pub async fn ask(
     instance: &Grafana,
     token: Option<&str>,
     path: &str,
@@ -168,7 +168,7 @@ async fn ask(
 }
 
 /// By name or uid. Without either, the only one there is.
-fn choose(list: &[u8], wanted: &str) -> Result<Source, String> {
+pub fn choose(list: &[u8], wanted: &str) -> Result<Source, String> {
     let sources: Vec<Source> = serde_json::from_slice(list).map_err(|_| nonsense())?;
     let wanted = wanted.trim();
     let mut found: Vec<Source> = sources
@@ -199,7 +199,7 @@ fn choose(list: &[u8], wanted: &str) -> Result<Source, String> {
     }
 }
 
-fn nonsense() -> String {
+pub fn nonsense() -> String {
     t(
         "Loki hat unverständlich geantwortet",
         "Loki gave an answer that makes no sense",

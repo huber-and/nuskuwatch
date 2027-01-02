@@ -30,7 +30,7 @@ use nuskuwatch_core::config::{self, Config, Entry, UpdateCheck};
 use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::kubectl::{self, Kubectl};
 use nuskuwatch_core::lang::{self, t};
-use nuskuwatch_core::monitor::{Monitor, Status};
+use nuskuwatch_core::monitor::{blocking, Monitor, Status};
 use nuskuwatch_core::secrets::Secrets;
 use nuskuwatch_core::session::{self, choose_language};
 use nuskuwatch_core::state::{Detail, Outcome};
@@ -226,18 +226,22 @@ fn open_link(
         .map_err(|error| error.to_string())
 }
 
-/// Shows the log in NabuEdit, from the moment something went wrong.
-#[tauri::command(async)]
-fn open_log(
-    monitor: tauri::State<Monitoring>,
+/// Shows the log in NabuEdit, from the moment something went wrong. `zone` is the offset of the local time in minutes.
+#[tauri::command]
+async fn open_log(
+    monitor: tauri::State<'_, Monitoring>,
     id: String,
     detail: Option<usize>,
+    zone: i32,
 ) -> Result<(), String> {
     let program = nabuedit::find(&monitor.config().settings.nabuedit)?;
-    let (log, seconds) = monitor
-        .log(&id, detail)
-        .ok_or_else(|| t("Kein Log zugeordnet", "No log assigned"))?;
-    nabuedit::show(&program, &log, seconds)
+    if let Some((log, seconds)) = monitor.log(&id, detail) {
+        return blocking(move || nabuedit::show(&program, &log, seconds)).await;
+    }
+    let live = monitor.live(&id, zone).await;
+    let live = live.ok_or_else(|| t("Kein Log zugeordnet", "No log assigned"))?;
+    let (title, tail, found) = live?;
+    nabuedit::stream(program, title, tail, found).await
 }
 
 /// Why logs cannot be shown, if so.

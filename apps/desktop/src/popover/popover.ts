@@ -203,7 +203,7 @@ function logButton(id: string, detail: number | null): HTMLButtonElement {
   const node = button('Log', logProblem ?? t('Log in NabuEdit zeigen', 'Show the log in NabuEdit'), async () => {
     node.disabled = true;
     try {
-      await call('open_log', { id, detail });
+      await call('open_log', { id, detail, zone: -new Date().getTimezoneOffset() });
     } finally {
       node.disabled = false;
     }

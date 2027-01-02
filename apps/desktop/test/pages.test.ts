@@ -59,7 +59,7 @@ test('the popover lists problems first and opens links and logs', async () => {
   // The list is sorted, the index is not.
   const db = [...document.querySelectorAll('li')].find((it) => it.textContent!.includes('db'))!;
   button('Log', db).click();
-  expect(called(mock, 'open_log')).toEqual([{ id: 'Shop', detail: 2 }]);
+  expect(called(mock, 'open_log')).toEqual([{ id: 'Shop', detail: 2, zone: -new Date().getTimezoneOffset() }]);
 });
 
 test('a system opens on a click and is checked as a whole', async () => {

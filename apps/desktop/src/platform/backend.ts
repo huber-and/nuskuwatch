@@ -45,7 +45,7 @@ export interface Backend extends SharedBackend, KubeBackend {
   mute: [{ until: number | null }, void];
   set_autostart: [{ on: boolean }, void];
   open_link: [{ id: string; detail: number | null }, void];
-  open_log: [{ id: string; detail: number | null }, void];
+  open_log: [{ id: string; detail: number | null; zone: number }, void];
   log_problem: [void, string | null];
   show_settings: [void, void];
   /** Opens the window with the charts behind an entry. */
