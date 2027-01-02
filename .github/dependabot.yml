@@ -11,16 +11,25 @@ multi-ecosystem-groups:
 updates:
   - package-ecosystem: "npm"
     directory: "/"
+    # A bad version is usually found within days.
+    cooldown:
+      default-days: 7
     patterns: ["*"]
     multi-ecosystem-group: "app"
 
   - package-ecosystem: "cargo"
     directory: "/"
+    # A bad version is usually found within days.
+    cooldown:
+      default-days: 7
     patterns: ["*"]
     multi-ecosystem-group: "app"
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    # A bad version is usually found within days.
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
     groups:
