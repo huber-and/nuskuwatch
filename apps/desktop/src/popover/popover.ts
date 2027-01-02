@@ -37,7 +37,9 @@ notice.hidden = true;
 /** Offers a new version, or asks whether to look for some. */
 const offer = element('div', 'offer');
 offer.hidden = true;
-content.append(head, offer, notice, list);
+/** Who does the checks, if NuskuBoard is connected. */
+const checker = element('small', 'checker');
+content.append(head, offer, notice, list, checker);
 
 /** Systems and entries whose details the user has opened or closed. The others show them while something is wrong. */
 const toggled = new Map<string, boolean>();
@@ -76,6 +78,11 @@ function render(): void {
     button(t('Prüfen', 'Check'), t('Alles jetzt prüfen', 'Check everything now'), () => call('check_now', { id: null })),
     button('⚙', t('Einstellungen', 'Settings'), () => call('show_settings')),
   );
+
+  checker.hidden = status.board == null;
+  checker.textContent = status.board
+    ? t('Geprüft von NuskuBoard', 'Checked by NuskuBoard')
+    : t('NuskuBoard meldet sich nicht, dieser Computer prüft selbst', 'NuskuBoard is silent, so this computer checks by itself');
 
   const focused = document.activeElement?.closest<HTMLElement>('[data-id]')?.dataset.id;
   if (problem) {
@@ -232,7 +239,7 @@ let height = 0;
 /** The window is as high as its content, up to a limit that the backend sets. */
 function fit(): void {
   const border = document.body.offsetHeight - document.body.clientHeight;
-  const wanted = Math.ceil(head.offsetHeight + offer.offsetHeight + notice.offsetHeight + rows.offsetHeight + border);
+  const wanted = Math.ceil(head.offsetHeight + offer.offsetHeight + notice.offsetHeight + rows.offsetHeight + checker.offsetHeight + border);
   if (wanted === height) return;
   height = wanted;
   void call('resize_popover', { height });

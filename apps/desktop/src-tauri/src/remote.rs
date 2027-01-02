@@ -14,15 +14,19 @@
 //
 // Author: Andreas Huber
 
-//! Opens pages for NuskuBoard, if the user has allowed it.
+//! Listens to NuskuBoard, if the user has allowed it: takes over what it found and opens pages for it.
 
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
+use std::collections::HashMap;
+
 use nuskuwatch_core::config;
 use nuskuwatch_core::lang::t;
 use nuskuwatch_core::monitor::blocking;
-use nuskuwatch_core::remote::{self, Request, PORT};
+use nuskuwatch_core::remote::{self, Message, Reply, Request, PORT};
+use nuskuwatch_core::session;
+use nuskuwatch_core::sync::{Desk, Report};
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager};
@@ -30,7 +34,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-use crate::Monitoring;
+use crate::{apply, publish, Monitoring, Paths};
 
 /// The name of the code in the keychain.
 const HOLDER: (&str, &str) = ("remote", "nuskuboard");
@@ -79,11 +83,11 @@ async fn start(app: &AppHandle) -> Result<JoinHandle<()>, String> {
         })?;
     let handle = app.clone();
     Ok(tauri::async_runtime::spawn(async move {
-        let open = |request| {
+        let hear = |message| {
             let app = handle.clone();
-            async move { open(&app, &request) }
+            async move { hear(app, message).await }
         };
-        if let Err(error) = remote::serve(listener, &code, open).await {
+        if let Err(error) = remote::serve(listener, &code, hear).await {
             eprintln!("nuskuwatch: {error}");
         }
     }))
@@ -102,6 +106,36 @@ async fn code(app: &AppHandle) -> Result<String, String> {
         Ok(code)
     })
     .await
+}
+
+async fn hear(app: AppHandle, message: Message) -> Result<Reply, String> {
+    match message {
+        Message::Open(request) => open(&app, &request).map(|()| Reply::Opened),
+        // It may write files.
+        Message::Report(report) => blocking(move || follow(&app, report)).await,
+    }
+}
+
+fn follow(app: &AppHandle, report: Report) -> Result<Reply, String> {
+    let monitor = app.state::<Monitoring>();
+    let path = &app.state::<Paths>().config;
+    let keep = || {
+        let aside = path.with_file_name("config.before-sync.json");
+        let copied = if path.exists() {
+            std::fs::copy(path, aside).map(|_| ())
+        } else {
+            Ok(())
+        };
+        copied.map_err(|error| error.to_string())
+    };
+    let store = |config| {
+        session::save(&monitor, path, config, &HashMap::new(), |config| {
+            apply(app, config)
+        })
+    };
+    let news = app.state::<Desk>().hear(&monitor, report, keep, store)?;
+    publish(app);
+    Ok(Reply::News(news))
 }
 
 fn open(app: &AppHandle, request: &Request) -> Result<(), String> {

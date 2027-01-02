@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,6 +35,7 @@ use crate::notify::Notices;
 use crate::remote;
 use crate::secrets::Secrets;
 use crate::state::{Outcome, State, Track};
+use crate::sync::{News, Told};
 
 /// How soon a failure gets its second look.
 const RECHECK: i64 = 10_000;
@@ -43,6 +45,10 @@ const SLEPT: i64 = 20_000;
 const WAKE_UP: i64 = 5_000;
 /// How often it is written down how far the logs were read. After a crash, a little is read twice.
 const NOTE: i64 = 60_000;
+/// After that much silence of NuskuBoard, the computer checks by itself.
+const SILENCE: i64 = 120_000;
+/// Until the board calls again after a pause of the computer, or until both have the same entries.
+const SOON: i64 = 15_000;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -71,8 +77,27 @@ struct Inner {
     note_due: Option<i64>,
     notices: Notices,
     last_look: i64,
+    board: Option<Board>,
+    /// Logs that the user has seen here, and when. NuskuBoard may not know yet.
+    confirmed: HashMap<String, i64>,
     /// Counts the checks that were started.
     runs: u64,
+}
+
+/// NuskuBoard, which checks for this computer.
+#[derive(Debug)]
+struct Board {
+    /// Up to when it counts on the board, unless that calls again.
+    until: i64,
+    /// Changes when the board has to tell everything again.
+    run: u64,
+    /// Something was told while the two had different entries.
+    missed: bool,
+    programs: bool,
+    /// What the user wants to have checked and the board does not know yet.
+    wanted: BTreeSet<String>,
+    /// What it knows about, but has not told yet.
+    asked: BTreeSet<String>,
 }
 
 /// Something that is asked once for all entries that need it: a namespace, a Grafana, or just one server.
@@ -110,8 +135,8 @@ struct Job {
 }
 
 /// How far the log of an entry was read.
-#[derive(Clone, Debug, Default)]
-struct Reading {
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
     to: i64,
     /// The last thing that was wrong, and when it was seen. The log moves on, but somebody should look at it.
     found: Option<(Outcome, i64)>,
@@ -144,6 +169,8 @@ pub struct Status {
     pub entries: Vec<EntryStatus>,
     pub muted_until: Option<i64>,
     pub problem: Option<String>,
+    /// Whether NuskuBoard does the checks. None if it is not connected at all.
+    pub board: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -306,6 +333,16 @@ impl Monitor {
         inner.logs.retain(|id, _| kept.contains(id));
         inner.sources.clear();
         inner.problem = None;
+        if inner.config.settings.remote {
+            let now = now();
+            if let Some(board) = &mut inner.board {
+                // Not everything is known any more.
+                board.run = fresh(now);
+                board.until = board.until.min(now + SOON);
+            }
+        } else {
+            inner.board = None;
+        }
         drop(inner);
         self.wake.notify_one();
     }
@@ -314,11 +351,21 @@ impl Monitor {
     pub fn check_now(&self, id: Option<&str>) {
         self.secrets.forget_refusals();
         let mut inner = self.inner.lock().unwrap();
+        let now = now();
+        let covered = |entry: &&Entry| {
+            id.is_none_or(|id| entry.id == id) && !entry.paused && inner.is_covered(entry, now)
+        };
+        let entries = inner.config.entries.iter().filter(covered);
+        let ids: Vec<String> = entries.map(|it| it.id.clone()).collect();
+        if let Some(board) = &mut inner.board {
+            board.wanted.extend(ids);
+        }
         let keys: BTreeSet<String> = inner
             .config
             .entries
             .iter()
             .filter(|entry| id.is_none_or(|id| entry.id == id))
+            .filter(|entry| !inner.is_covered(entry, now))
             .map(source_of)
             .collect();
         for key in keys {
@@ -336,6 +383,82 @@ impl Monitor {
         self.confirm_at(id, now());
     }
 
+    /// The user has seen it on the computer at that time.
+    pub fn confirm_until(&self, id: &str, at: i64) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(reading) = inner.logs.get_mut(id) else {
+                return;
+            };
+            if reading.confirmed.is_some_and(|it| it >= at) {
+                return;
+            }
+            let newer = |(found, _): &(Outcome, i64)| found.at.is_some_and(|it| it > at);
+            if reading.found.as_ref().is_some_and(newer) {
+                reading.confirmed = Some(at);
+                inner.note_due = Some(0);
+                return;
+            }
+        }
+        self.confirm_at(id, at);
+    }
+
+    /// For the computer: everything that is known.
+    pub fn tell(&self) -> Vec<Told> {
+        let inner = self.inner.lock().unwrap();
+        let active = inner.config.entries.iter().filter(|it| !it.paused);
+        let active = active.filter(|it| self.programs || !it.check.needs_program());
+        let known = active.filter_map(|entry| {
+            Some(Told {
+                id: entry.id.clone(),
+                track: inner.tracks.get(&entry.id)?.clone(),
+                reading: inner.logs.get(&entry.id).cloned(),
+            })
+        });
+        known.collect()
+    }
+
+    /// NuskuBoard has called. `same` says whether both have the same entries.
+    pub fn hear(&self, same: bool, programs: bool, told: Vec<Told>, now: i64, news: &mut News) {
+        let mut inner = self.inner.lock().unwrap();
+        if same {
+            let current = inner.board.take().filter(|it| it.until > now);
+            let mut board = current.unwrap_or_else(|| Board {
+                until: now,
+                run: fresh(now),
+                missed: false,
+                programs,
+                wanted: BTreeSet::new(),
+                asked: BTreeSet::new(),
+            });
+            if std::mem::take(&mut board.missed) {
+                board.run = fresh(now);
+            }
+            board.until = now + SILENCE;
+            board.programs = programs;
+            inner.board = Some(board);
+            for it in told {
+                inner.follow(it, now);
+            }
+        }
+        let Some(board) = &mut inner.board else {
+            return;
+        };
+        board.missed |= !same;
+        news.run = board.run;
+        news.check = std::mem::take(&mut board.wanted).into_iter().collect();
+        board.asked.extend(news.check.iter().cloned());
+        let confirmed = inner.confirmed.iter();
+        news.confirmed = confirmed.map(|(id, at)| (id.clone(), *at)).collect();
+    }
+
+    #[cfg(test)]
+    pub fn note_outcome(&self, id: &str, outcome: Outcome) {
+        let mut inner = self.inner.lock().unwrap();
+        let track = inner.tracks.entry(id.into()).or_insert(Track::new(1));
+        track.apply(outcome, 2, 2);
+    }
+
     fn confirm_at(&self, id: &str, now: i64) {
         let mut inner = self.inner.lock().unwrap();
         let entry = inner.config.entries.iter().find(|it| it.id == id);
@@ -348,6 +471,7 @@ impl Monitor {
         reading.found = None;
         reading.confirmed = Some(now);
         inner.note_due = Some(0);
+        inner.confirmed.insert(id.into(), now);
         if let Some(track) = inner.tracks.get_mut(id) {
             track.confirm(t("Bestätigt", "Confirmed"), now);
         }
@@ -377,8 +501,18 @@ impl Monitor {
     }
 
     /// Asks the computer of the settings to open something.
-    pub async fn open_elsewhere(&self, request: &remote::Request) -> Result<(), String> {
+    pub async fn open_elsewhere(&self, request: remote::Request) -> Result<(), String> {
+        let (computer, code) = self.computer().await?;
+        remote::ask(&computer, &code, &remote::Message::Open(request)).await?;
+        Ok(())
+    }
+
+    /// The name of the computer of the settings and its code.
+    pub async fn computer(&self) -> Result<(String, String), String> {
         let computer = self.config().settings.computer.trim().to_string();
+        if computer.is_empty() {
+            return Err(t("Kein Computer eingetragen", "No computer entered").into());
+        }
         let code = self
             .secret(config::COMPUTER.into(), computer.clone())
             .await?;
@@ -388,7 +522,7 @@ impl Monitor {
                 "The code for the computer is missing in the settings",
             )
         })?;
-        remote::ask(&computer, &code, request).await
+        Ok((computer, code))
     }
 
     pub fn mute(&self, until: Option<i64>) {
@@ -409,6 +543,11 @@ impl Monitor {
             entries,
             muted_until: inner.notices.muted_until,
             problem: inner.problem.clone(),
+            board: inner
+                .config
+                .settings
+                .remote
+                .then(|| inner.hears_board(now())),
         }
     }
 
@@ -521,7 +660,6 @@ impl Monitor {
         let mut inner = self.inner.lock().unwrap();
         let slept = inner.last_look > 0 && now - inner.last_look > SLEPT;
         let set_back = inner.last_look - now > SLEPT;
-        inner.last_look = now;
         if set_back {
             // Otherwise nothing would happen until the clock is where it was before.
             for source in inner.sources.values_mut() {
@@ -535,10 +673,17 @@ impl Monitor {
             for source in inner.sources.values_mut() {
                 source.due = now + WAKE_UP;
             }
+            let last = inner.last_look;
+            if let Some(board) = inner.board.as_mut().filter(|it| it.until > last) {
+                board.until = now + SOON;
+            }
         }
 
+        inner.last_look = now;
+
         let mut groups: HashMap<String, Vec<Entry>> = HashMap::new();
-        for entry in inner.config.entries.iter().filter(|entry| !entry.paused) {
+        let active = inner.config.entries.iter().filter(|entry| !entry.paused);
+        for entry in active.filter(|entry| !inner.is_covered(entry, now)) {
             groups
                 .entry(source_of(entry))
                 .or_default()
@@ -834,7 +979,57 @@ impl EntryStatus {
     }
 }
 
+/// A number that no other run has had.
+fn fresh(now: i64) -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = now.unsigned_abs().max(1);
+    let last = LAST.fetch_max(now, Ordering::Relaxed);
+    if now > last {
+        now
+    } else {
+        LAST.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
 impl Inner {
+    fn hears_board(&self, now: i64) -> bool {
+        self.board.as_ref().is_some_and(|it| it.until > now)
+    }
+
+    /// Whether NuskuBoard checks it at the moment.
+    fn is_covered(&self, entry: &Entry, now: i64) -> bool {
+        let able = |it: &Board| it.programs || !entry.check.needs_program();
+        self.hears_board(now) && self.board.as_ref().is_some_and(able)
+    }
+
+    /// Takes over what the board knows about an entry.
+    fn follow(&mut self, told: Told, now: i64) {
+        let entry = self.config.entries.iter().find(|it| it.id == told.id);
+        let Some(name) = entry.map(Entry::title) else {
+            return;
+        };
+        if let Some(reading) = told.reading {
+            let seen = self.confirmed.get(&told.id);
+            if seen.is_some_and(|at| reading.confirmed.is_none_or(|it| it < *at)) {
+                // It tells again as soon as it knows what the user has seen.
+                return;
+            }
+            self.confirmed.remove(&told.id);
+            self.logs.insert(told.id.clone(), reading);
+            self.note_due.get_or_insert(now + NOTE);
+        }
+        if let Some(board) = &mut self.board {
+            board.asked.remove(&told.id);
+        }
+        let last = told.track.last.as_ref();
+        let message = last.map(|it| it.message.clone()).unwrap_or_default();
+        let track = self.tracks.entry(told.id);
+        let notice = track.or_insert_with(|| Track::new(now)).follow(told.track);
+        if let Some(notice) = notice {
+            self.notices.add(notice, &name, &message, now);
+        }
+    }
+
     fn status_of(&self, entry: &Entry) -> EntryStatus {
         let track = self.tracks.get(&entry.id);
         let source = self.sources.get(&source_of(entry));
@@ -865,7 +1060,8 @@ impl Inner {
             state,
             since: track.map_or(0, |it| it.since),
             checked: track.and_then(|it| it.checked),
-            checking: !entry.paused && source.is_some_and(|it| it.run.is_some()),
+            checking: !entry.paused
+                && (source.is_some_and(|it| it.run.is_some()) || self.is_asked(entry)),
             unconfirmed: track.is_some_and(Track::is_unconfirmed),
             outcome,
             link: self.link_of(entry),
@@ -878,6 +1074,12 @@ impl Inner {
                     .is_some_and(|it| it.found.is_some()),
             off: matches!(&entry.check, Check::Http(http) if http.off),
         }
+    }
+
+    /// Whether the board still has to answer.
+    fn is_asked(&self, entry: &Entry) -> bool {
+        let asked = |it: &Board| it.wanted.contains(&entry.id) || it.asked.contains(&entry.id);
+        self.is_covered(entry, now()) && self.board.as_ref().is_some_and(asked)
     }
 
     fn link_of(&self, entry: &Entry) -> Option<String> {
@@ -981,11 +1183,80 @@ mod tests {
     #[tokio::test]
     async fn says_what_a_device_without_programs_cannot_check() {
         let monitor = monitor(vec![]).without_programs();
-        let outcome = monitor.try_out(ping("a"), Config::default()).await;
+        let outcome = monitor
+            .try_out(workloads("a", "n"), Config::default())
+            .await;
         assert_eq!(
             (outcome.state, outcome.message.as_str()),
             (State::Unknown, "Not possible on this device")
         );
+    }
+
+    #[test]
+    fn checks_by_itself_only_while_the_board_is_silent() {
+        let monitor = monitor(vec![ping("a"), workloads("b", "n")]);
+        monitor.inner.lock().unwrap().config.settings.remote = true;
+        let now = now();
+        let hear = |same, now| {
+            let mut news = News::default();
+            monitor.hear(same, false, vec![], now, &mut news);
+            news
+        };
+        let keys = |now| {
+            let jobs = monitor.look(now).0;
+            let keys: Vec<_> = jobs.iter().map(|it| it.entries[0].id.clone()).collect();
+            for job in jobs {
+                monitor.finish(job, vec![Outcome::new(State::Ok, "")], Access::Open, 0);
+            }
+            keys
+        };
+        assert_eq!(hear(false, now).run, 0);
+        let run = hear(true, now).run;
+        assert!(run > 0);
+        // The board cannot start kubectl.
+        assert_eq!(keys(now), ["b"]);
+        monitor.check_now(Some("a"));
+        assert!(monitor.status().entries[0].checking);
+        assert_eq!(hear(true, now).check, ["a"]);
+        assert!(hear(true, now).check.is_empty());
+        for at in (1000..SILENCE).step_by(10_000) {
+            assert_eq!(keys(now + at), ["b"]);
+        }
+        let mut both = keys(now + SILENCE);
+        both.sort();
+        assert_eq!(both, ["a", "b"]);
+        assert_ne!(hear(true, now + SILENCE).run, run);
+    }
+
+    #[test]
+    fn what_was_seen_on_the_computer_is_not_shown_again() {
+        let loki = json!({ "type": "loki", "instance": "g", "source": "", "query": "{a=\"b\"}", "minutes": 5, "warning": 1, "down": 0 });
+        let (board, computer) = (
+            monitor(vec![entry("a", loki.clone())]),
+            monitor(vec![entry("a", loki)]),
+        );
+        computer.inner.lock().unwrap().config.settings.remote = true;
+        let start = now() - 10_000;
+        let talk = || {
+            let mut news = News::default();
+            computer.hear(true, true, board.tell(), now(), &mut news);
+            for (id, at) in &news.confirmed {
+                board.confirm_until(id, *at);
+            }
+        };
+        let mut found = Outcome::new(State::Warning, "x");
+        found.read_to = Some(start);
+        let job = board.look(start).0.remove(0);
+        board.finish(job, vec![found], Access::Open, start);
+        talk();
+        assert!(computer.status().entries[0].confirmable);
+        computer.confirm("a");
+        talk();
+        assert!(!computer.status().entries[0].confirmable);
+        assert!(!board.status().entries[0].confirmable);
+        talk();
+        assert_eq!(computer.status().entries[0].state, State::Ok);
+        assert!(computer.inner.lock().unwrap().confirmed.is_empty());
     }
 
     #[test]

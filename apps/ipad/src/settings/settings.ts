@@ -80,7 +80,7 @@ function generalPanel(): HTMLElement[] {
     optional: true, placeholder: t('bis zur Bestätigung', 'until confirmed'),
   });
   fields.number('rotate', t('Gruppe wechseln nach Sekunden', 'Next group after seconds'), settings.rotate || undefined, 5, 3600, { optional: true, placeholder: t('nie', 'never') });
-  fields.text('computer', t('Computer zum Öffnen von Seiten', 'Computer to open pages on'), settings.computer, {
+  fields.text('computer', t('Verbundener Computer', 'Connected computer'), settings.computer, {
     placeholder: 'mac.local', hint: t('Name und Code zeigt NuskuWatch dort unter „Allgemein“.', 'NuskuWatch shows the name and the code there under "General".'),
   });
   fields.text('code', t('Code des Computers', 'Code of the computer'), '', { ...secretOptions(view.secrets.includes('computer')), type: 'text' });
@@ -102,7 +102,7 @@ const back = element('a', 'back', '‹ Dashboard');
 back.href = 'index.html';
 document.body.prepend(back);
 void call('keep_awake', { on: false });
-await open(['http', 'tcp', 'tls', 'grafana', 'loki'], [
+await open(['http', 'tcp', 'tls', 'ping', 'grafana', 'loki'], [
   { title: t('Allgemein', 'General'), build: generalPanel },
   { title: t('Konfiguration laden', 'Load configuration'), build: importPanel },
 ]);

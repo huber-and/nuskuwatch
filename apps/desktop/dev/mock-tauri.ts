@@ -41,6 +41,7 @@ export const mock = {
   status: {
     overall: 'down',
     mutedUntil: null,
+    board: true,
     problem: null,
     entries: [
       entry('Portal', 'Test', 'http', outcome('ok', 'HTTP 200', 48), { link: 'https://test.example.com' }),

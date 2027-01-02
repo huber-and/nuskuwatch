@@ -75,6 +75,8 @@ export interface Status {
   readonly mutedUntil: number | null;
   /** Why there is no usable configuration. */
   readonly problem: string | null;
+  /** Whether NuskuBoard does the checks. Null if it is not connected at all. */
+  readonly board?: boolean | null;
 }
 
 export interface Settings {
@@ -90,9 +92,9 @@ export interface Settings {
   kubectl: string;
   kubeconfig: string;
   nabuedit: string;
-  /** Whether NuskuBoard may open pages on this computer. */
+  /** Whether NuskuBoard is connected to this computer. */
   remote: boolean;
-  /** The computer where NuskuBoard opens pages. Empty: none. */
+  /** The computer that NuskuBoard is connected to. Empty: none. */
   computer: string;
 }
 

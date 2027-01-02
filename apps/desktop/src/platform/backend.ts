@@ -53,7 +53,7 @@ export interface Backend extends SharedBackend, KubeBackend {
   open_link: [{ id: string; detail: number | null }, void];
   open_log: [{ id: string; detail: number | null; zone: number }, void];
   log_problem: [void, string | null];
-  /** Null while NuskuBoard may not open pages here. */
+  /** Null while NuskuBoard is not connected. */
   pairing: [void, Pairing | null];
   /** Makes a new code. The old one is of no use any more. */
   renew_pairing: [void, void];

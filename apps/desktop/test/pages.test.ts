@@ -314,3 +314,13 @@ test('NuskuBoard may open pages only after the user has allowed it', async () =>
   button('Neuer Code').click();
   await vi.waitFor(() => expect(document.querySelector('.pairing')!.textContent).toContain('NEW0-NEW0-NEW0-NEW0'));
 });
+
+test('the list says who checks, if NuskuBoard is connected', async () => {
+  const mock = await open('popover', (it) => (it.status = { ...it.status, board: true }));
+  const text = () => document.querySelector('.checker')!.textContent;
+  expect(text()).toContain('NuskuBoard');
+  await mock.show({ board: false });
+  expect(text()).toContain('prüft selbst');
+  await mock.show({ board: null });
+  expect(document.querySelector<HTMLElement>('.checker')!.hidden).toBe(true);
+});

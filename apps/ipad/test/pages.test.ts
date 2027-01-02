@@ -149,7 +149,7 @@ test('the settings load a configuration and name the missing token', async () =>
 
 test('the settings offer only what an iPad can check, and keep what it does not know', async () => {
   const mock = await open('settings');
-  expect([...document.querySelector('select')!.options].map((it) => it.value)).toEqual(['http', 'tcp', 'tls', 'grafana', 'loki']);
+  expect([...document.querySelector('select')!.options].map((it) => it.value)).toEqual(['http', 'tcp', 'tls', 'ping', 'grafana', 'loki']);
   button('Allgemein').click();
   document.querySelector<HTMLInputElement>('[name="interval"]')!.value = '120';
   document.querySelector<HTMLInputElement>('[name="rotate"]')!.value = '';

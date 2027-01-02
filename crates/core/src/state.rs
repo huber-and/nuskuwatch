@@ -50,7 +50,7 @@ impl State {
 }
 
 /// One of several things behind an entry, such as a Deployment or an alert rule.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Detail {
     pub name: String,
@@ -62,7 +62,7 @@ pub struct Detail {
     pub workload: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub state: State,
@@ -70,15 +70,12 @@ pub struct Outcome {
     pub latency_ms: Option<u64>,
     pub details: Vec<Detail>,
     /// Counts at once. Grafana has waited long enough before it fires.
-    #[serde(skip)]
     pub certain: bool,
     /// When it happened, if that was before the time a check usually looks at.
     pub at: Option<i64>,
     /// The page behind it, if only the check knows it.
-    #[serde(skip)]
     pub link: Option<String>,
     /// Up to when a log was read.
-    #[serde(skip)]
     pub read_to: Option<i64>,
 }
 
@@ -109,7 +106,7 @@ pub enum Notice {
 }
 
 /// What is known about one entry. Times are milliseconds since 1970.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub state: State,
     pub since: i64,
@@ -117,6 +114,8 @@ pub struct Track {
     pub last: Option<Outcome>,
     failures: u32,
     first_failure: i64,
+    /// Each device tells about it by itself.
+    #[serde(skip)]
     announced: bool,
 }
 
@@ -182,7 +181,18 @@ impl Track {
             self.since = since;
         }
         self.last = Some(outcome);
-        match state {
+        self.notice()
+    }
+
+    /// Another device has looked.
+    pub fn follow(&mut self, other: Self) -> Option<Notice> {
+        let announced = self.announced;
+        *self = Self { announced, ..other };
+        self.notice()
+    }
+
+    fn notice(&mut self) -> Option<Notice> {
+        match self.state {
             State::Down if !self.announced => {
                 self.announced = true;
                 Some(Notice::Down)
@@ -199,6 +209,18 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_another_device_saw_is_announced_once() {
+        let (mut own, mut other) = (Track::new(0), Track::new(0));
+        apply(&mut other, State::Down, 1);
+        assert_eq!(own.follow(other.clone()), None);
+        apply(&mut other, State::Down, 2);
+        assert_eq!(own.follow(other.clone()), Some(Notice::Down));
+        assert_eq!(own.follow(other.clone()), None);
+        apply(&mut other, State::Ok, 3);
+        assert_eq!(own.follow(other), Some(Notice::Recovered));
+    }
 
     fn apply(track: &mut Track, state: State, now: i64) -> Option<Notice> {
         track.apply(Outcome::new(state, ""), now, 2)

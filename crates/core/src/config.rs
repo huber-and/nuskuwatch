@@ -360,9 +360,10 @@ impl Config {
 }
 
 impl Check {
-    /// Whether it starts kubectl or ping.
+    /// Whether it starts another program. Not every device allows that.
     pub fn needs_program(&self) -> bool {
-        matches!(self, Self::Workloads { .. } | Self::Ping { .. })
+        matches!(self, Self::Workloads { .. })
+            || (matches!(self, Self::Ping { .. }) && !cfg!(target_vendor = "apple"))
     }
 }
 

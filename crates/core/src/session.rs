@@ -106,8 +106,9 @@ pub fn import(
     apply: impl FnOnce(Config),
 ) -> Result<(), String> {
     let mut config = Config::parse(text)?;
-    // It belongs to this device. The other one is most likely that computer.
-    config.settings.computer = monitor.config().settings.computer;
+    // They belong to this device. The other one is most likely that computer.
+    let own = monitor.config().settings;
+    (config.settings.computer, config.settings.remote) = (own.computer, own.remote);
     if monitor.problem().is_some() {
         config.save(path)?;
         apply(config);
@@ -202,11 +203,11 @@ mod tests {
             monitor.replace(it)
         })
         .unwrap();
-        let missing = monitor.open_elsewhere(&request).await.unwrap_err();
+        let missing = monitor.open_elsewhere(request.clone()).await.unwrap_err();
         assert!(!missing.contains("computer.invalid"));
         let code = HashMap::from([(crate::config::COMPUTER.into(), crate::remote::new_code())]);
         save(&monitor, &path, config, &code, |it| monitor.replace(it)).unwrap();
-        let error = monitor.open_elsewhere(&request).await.unwrap_err();
+        let error = monitor.open_elsewhere(request.clone()).await.unwrap_err();
         assert!(error.contains("computer.invalid"), "{error}");
         std::fs::remove_dir_all(folder).unwrap();
     }

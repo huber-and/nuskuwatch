@@ -87,7 +87,7 @@ agree, and only if its signature is valid. The app then starts again.
 - **The log of a Loki entry** opens in NabuEdit with *Log* and grows there every five seconds until you close its tab. It begins at what was found,
   followed by the last hour. It shows all lines of these logs, not only those that count, with the format of the link. At most 200 lines come at a time; where some are left out, a line says so. NuskuWatch does not write them to disk. This needs a NabuEdit that knows `--log -`.
 - **Logs of workloads** need a NabuEdit that knows `--log`. NabuEdit uses the kubeconfig of its own settings, so the context has to exist there too.
-- **Ping** uses the `ping` of the system. Many servers do not answer it although they work.
+- **Ping:** many servers do not answer it although they work.
 - Each Grafana instance and each namespace is asked once per interval, however many entries use it.
 - The configuration is `config.json` in the app's config folder. It holds no secrets and can be shared. If it is damaged, NuskuWatch says so and does not overwrite it.
 - There is no telemetry. The app only contacts what you enter, and GitHub if you let it look for new versions.
@@ -108,12 +108,27 @@ What a log check finds stays for an hour, or until you confirm it with **Seen**;
 
 - It checks while it is in front, and the screen stays on. iPadOS stops it in the background. *Guided Access* keeps it in front.
 - A system can name a Grafana dashboard. A tap on it shows the charts of that dashboard: lines and single values from Prometheus and the log lines of Loki, for the last hour or the time you choose with − and +, as often as the dashboard refreshes. The token needs no more than the role *Viewer*.
-- **Pages on your computer:** allow it in NuskuWatch under *Settings › General*. It then shows a name and a code to type into the general settings of NuskuBoard once. After that, the button with the screen
-  opens the page of a problem, or the dashboard behind the charts, in the browser of the computer. Both have to be in the same network and know the same entries. A firewall has to let NuskuWatch accept connections on port 47631.
-- Kubernetes and ping are not possible on an iPad. Alerts of Grafana and log lines are.
+- Kubernetes is not possible on an iPad. Everything else is.
 - *Settings › Load configuration* takes over the `config.json` of NuskuWatch. Send it with AirDrop and save it in *Files*. It holds no
   secrets, so the tokens have to be entered on the iPad once. They are kept in its keychain.
 - If nothing answers at all, the dashboard says that the connection is missing and keeps showing what it knew.
+
+### Together with NuskuWatch
+
+Turn on *Connect with NuskuBoard* in NuskuWatch under *Settings › General*. It then shows a name and a code to type into the general settings of NuskuBoard once.
+Both have to be in the same network, and a firewall has to let NuskuWatch accept connections on port 47631. From then on:
+
+- **NuskuBoard checks for both.** NuskuWatch takes over what it finds within seconds, with its own notifications. If the board is silent for two minutes, NuskuWatch
+  checks by itself until the board is back. It always checks workloads of Kubernetes by itself. The list says at the bottom who checks.
+- **Seen** and *Check now* work on both.
+- **Both have the same entries, Grafana instances, interval, failures and time for log findings.** A change on one device reaches the other one. If both were changed meanwhile, or when they are
+  connected for the first time, the board wins, and NuskuWatch keeps its old configuration as `config.before-sync.json`. A board without entries takes those of NuskuWatch.
+  Tokens and passwords do not travel. Enter them on both devices.
+- **Pages open on the computer:** the button with the screen opens the page of a problem, or the dashboard behind the charts, in the browser there.
+
+Update both apps together.
+
+### Installation
 
 It is not in the App Store and not in the releases. To install it, you need a Mac with Xcode, an Apple developer account,
 and CocoaPods. Xcode has to be the active developer directory (`sudo xcode-select -s /Applications/Xcode.app`).

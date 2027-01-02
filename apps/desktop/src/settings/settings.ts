@@ -47,7 +47,7 @@ function generalPanel(): HTMLElement[] {
   });
   fields.tick('notifications', t('Ausfall und Erholung melden', 'Notify about failures and recoveries'), settings.notifications);
   autostart = fields.tick('autostart', t('Bei der Anmeldung starten', 'Start at login'), startsAtLogin);
-  fields.tick('remote', t('NuskuBoard auf dem iPad darf hier Seiten öffnen', 'NuskuBoard on the iPad may open pages here'), settings.remote);
+  fields.tick('remote', t('Mit NuskuBoard auf dem iPad verbinden', 'Connect with NuskuBoard on the iPad'), settings.remote);
   if (supported) fields.tick('updates', t('Täglich nach neuen Versionen suchen', 'Look for new versions every day'), settings.updateCheck === 'on');
   fields.text('kubectl', 'kubectl', settings.kubectl, { placeholder: found });
   fields.text('kubeconfig', 'kubeconfig', settings.kubeconfig, { placeholder: '~/.kube/config' });
@@ -104,7 +104,10 @@ async function showPairing(node: HTMLElement): Promise<void> {
     await showPairing(node);
   });
   node.replaceChildren(
-    element('p', '', t('Trage das in NuskuBoard unter „Allgemein“ ein. Beide Geräte müssen im selben Netz sein.', 'Enter this in NuskuBoard under "General". Both devices have to be in the same network.')),
+    element('p', '', t(
+      'Trage das in NuskuBoard unter „Allgemein“ ein. Beide Geräte müssen im selben Netz sein. Dann prüft NuskuBoard für diesen Computer mit, beide haben dieselben Einträge, und das iPad kann hier Seiten öffnen.',
+      'Enter this in NuskuBoard under "General". Both devices have to be in the same network. Then NuskuBoard also checks for this computer, both have the same entries, and the iPad can open pages here.',
+    )),
     list, renew,
   );
 }

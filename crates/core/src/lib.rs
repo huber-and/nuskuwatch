@@ -29,6 +29,7 @@ pub mod remote;
 pub mod secrets;
 pub mod session;
 pub mod state;
+pub mod sync;
 
 /// Has to run before the first connection.
 pub fn prepare() {

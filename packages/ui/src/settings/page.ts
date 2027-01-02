@@ -17,7 +17,7 @@
  */
 
 import { t } from '../core/i18n';
-import { call, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
+import { call, on, type Config, type ConfigView, type Entry, type Grafana, type Kind } from '../platform/backend';
 import { element } from '../ui/dom';
 import { Fields, formDialog } from '../ui/form';
 import { picture, symbolChoice } from '../ui/symbol';
@@ -51,6 +51,7 @@ export async function open(kinds: readonly Kind[], own: readonly Panel[]): Promi
     ...own,
   ];
   await load();
+  await on('config', () => void refresh());
 }
 
 export async function save(change: Partial<Config>, secrets: Readonly<Record<string, string>> = {}): Promise<void> {
@@ -61,6 +62,13 @@ export async function save(change: Partial<Config>, secrets: Readonly<Record<str
 export async function load(): Promise<void> {
   view = await call('load_config');
   render();
+}
+
+/** Something else has changed the configuration, such as the other device. */
+async function refresh(): Promise<void> {
+  view = await call('load_config');
+  // What is being typed stays. Saving it still starts from the new configuration.
+  if (!document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select, textarea')) render();
 }
 
 /** For actions without a dialog that could show the error. */
@@ -155,8 +163,10 @@ function entriesPanel(kinds: readonly Kind[]): HTMLElement[] {
   const { config } = view;
   const { entries } = config;
   const edit = (entry: Entry) => editEntry(entry, config, view.secrets.includes(`check:${entry.id}`), (changed, secret) => {
-    const known = entries.some((it) => it.id === changed.id);
-    const next = known ? entries.map((it) => (it.id === changed.id ? changed : it)) : [...entries, changed];
+    // They may have changed while the dialog was open.
+    const { entries: all } = view.config;
+    const known = all.some((it) => it.id === changed.id);
+    const next = known ? all.map((it) => (it.id === changed.id ? changed : it)) : [...all, changed];
     return save({ entries: next }, secret ? { [`check:${changed.id}`]: secret } : {});
   });
 
@@ -310,8 +320,9 @@ function grafanaPanel(): HTMLElement[] {
     ));
     return formDialog('Grafana', [fields.node, hint], () => {
       const changed = { id: instance.id, name: fields.value('name'), url: fields.value('url') };
-      const known = grafana.some((it) => it.id === instance.id);
-      const next = known ? grafana.map((it) => (it.id === instance.id ? changed : it)) : [...grafana, changed];
+      const all = view.config.grafana;
+      const known = all.some((it) => it.id === instance.id);
+      const next = known ? all.map((it) => (it.id === instance.id ? changed : it)) : [...all, changed];
       const token = fields.value('token');
       return save({ grafana: next }, token ? { [holder]: token } : {});
     });

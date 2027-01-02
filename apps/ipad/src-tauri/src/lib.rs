@@ -28,6 +28,7 @@ use nuskuwatch_core::remote::Request;
 use nuskuwatch_core::secrets::Secrets;
 use nuskuwatch_core::session::{self, choose_language, ConfigView};
 use nuskuwatch_core::state::Outcome;
+use nuskuwatch_core::sync;
 use tauri::{AppHandle, Emitter, Manager};
 
 type Monitoring = Arc<Monitor>;
@@ -142,7 +143,7 @@ async fn open_on_computer(
     monitor: tauri::State<'_, Monitoring>,
     request: Request,
 ) -> Result<(), String> {
-    monitor.open_elsewhere(&request).await
+    monitor.open_elsewhere(request).await
 }
 
 /// Keeps the screen on, so that the dashboard can be read from afar.
@@ -207,6 +208,14 @@ pub fn run() {
             let monitor: Monitoring = Arc::new(monitor);
             app.manage(Paths { config: path });
             app.manage(monitor.clone());
+            let handle = app.handle().clone();
+            let own = monitor.clone();
+            tauri::async_runtime::spawn(sync::run(monitor.clone(), move |config| {
+                let path = &handle.state::<Paths>().config;
+                session::save(&own, path, config, &HashMap::new(), |config| {
+                    apply(&handle, config);
+                })
+            }));
             let handle = app.handle().clone();
             // The page shows everything, so there are no notifications.
             tauri::async_runtime::spawn(monitor.run(move || publish(&handle), |_, _| {}));

@@ -35,6 +35,7 @@ use nuskuwatch_core::monitor::{blocking, Monitor, Status};
 use nuskuwatch_core::secrets::Secrets;
 use nuskuwatch_core::session::{self, choose_language};
 use nuskuwatch_core::state::{Detail, Outcome};
+use nuskuwatch_core::sync::Desk;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
@@ -260,7 +261,7 @@ async fn open_log(
     nabuedit::stream(program, title, tail, found, failed).await
 }
 
-/// What the user types into NuskuBoard. None while it may not open pages here.
+/// What the user types into NuskuBoard. None while it is not connected.
 #[tauri::command]
 async fn pairing(app: AppHandle) -> Result<Option<Pairing>, String> {
     remote::pairing(&app).await
@@ -470,6 +471,7 @@ fn main() {
             let monitor: Monitoring =
                 Arc::new(Monitor::new(config, secrets).with_notes(folder.join("logs.json")));
             app.manage(Paths { config: path });
+            app.manage(Desk::new(folder.join("sync.json")));
             app.manage(monitor.clone());
             let handle = app.handle();
             windows::create_popover(handle)?;
