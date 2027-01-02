@@ -134,7 +134,7 @@ pub async fn stream(
                     text
                 }
                 Err(error) => {
-                    eprintln!("nuskuwatch: {error}");
+                    nuskuwatch_core::log::note(&error.to_string());
                     pause = (pause * 2).min(LONGEST_PAUSE);
                     String::new()
                 }

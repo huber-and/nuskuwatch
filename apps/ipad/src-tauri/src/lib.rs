@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use nuskuwatch_core::config::{Config, Entry};
 use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::lang;
+use nuskuwatch_core::log;
 use nuskuwatch_core::monitor::{Monitor, Status};
 use nuskuwatch_core::remote::Request;
 use nuskuwatch_core::secrets::Secrets;
@@ -143,7 +144,7 @@ async fn open_on_computer(
     monitor: tauri::State<'_, Monitoring>,
     request: Request,
 ) -> Result<(), String> {
-    monitor.open_elsewhere(request).await
+    sync::open(&monitor, request).await
 }
 
 /// Keeps the screen on, so that the dashboard can be read from afar.
@@ -195,6 +196,7 @@ pub fn run() {
                 Some(folder) => folder.clone(),
                 None => app.path().app_config_dir()?,
             };
+            log::start(folder.join("nuskuboard.log"), env!("CARGO_PKG_VERSION"));
             let path = folder.join("config.json");
             // The language of the system for problems with the file itself.
             choose_language("system");
@@ -210,11 +212,10 @@ pub fn run() {
             app.manage(monitor.clone());
             let handle = app.handle().clone();
             let own = monitor.clone();
-            tauri::async_runtime::spawn(sync::run(monitor.clone(), move |config| {
+            let id = sync::identity(&folder.join("board.json"));
+            tauri::async_runtime::spawn(sync::run(monitor.clone(), id, move |config| {
                 let path = &handle.state::<Paths>().config;
-                session::save(&own, path, config, &HashMap::new(), |config| {
-                    apply(&handle, config);
-                })
+                session::adopt(&own, path, config, |config| apply(&handle, config))
             }));
             let handle = app.handle().clone();
             // The page shows everything, so there are no notifications.

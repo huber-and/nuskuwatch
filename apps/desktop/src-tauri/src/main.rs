@@ -31,6 +31,7 @@ use nuskuwatch_core::config::{self, Config, Entry, UpdateCheck};
 use nuskuwatch_core::dashboard::Dashboard;
 use nuskuwatch_core::kubectl::{self, Kubectl};
 use nuskuwatch_core::lang::{self, t};
+use nuskuwatch_core::log;
 use nuskuwatch_core::monitor::{blocking, Monitor, Status};
 use nuskuwatch_core::secrets::Secrets;
 use nuskuwatch_core::session::{self, choose_language};
@@ -111,7 +112,7 @@ fn follow_remote(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         // The settings show it as well.
         if let Err(error) = remote::follow_settings(&app).await {
-            eprintln!("nuskuwatch: {error}");
+            log::note(&error.to_string());
         }
     });
 }
@@ -209,7 +210,7 @@ pub fn switch_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
 pub fn tell(app: &AppHandle, title: &str, text: &str) {
     let message = app.notification().builder().title(title).body(text);
     if let Err(error) = message.show() {
-        eprintln!("nuskuwatch: {error}");
+        log::note(&error.to_string());
     }
 }
 
@@ -454,6 +455,7 @@ fn main() {
                 Some(folder) => folder.clone(),
                 None => app.path().app_config_dir()?,
             };
+            log::start(folder.join("nuskuwatch.log"), env!("CARGO_PKG_VERSION"));
             let path = folder.join("config.json");
             // The language of the system for problems with the file itself.
             choose_language("system");

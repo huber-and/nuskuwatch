@@ -24,9 +24,13 @@ use serde::Serialize;
 
 use crate::config::{Config, Entry};
 use crate::lang::{self, t};
+use crate::log;
 use crate::monitor::{blocking, Monitor};
 use crate::secrets::{self, Secrets};
 use crate::state::Outcome;
+
+/// How many configurations are kept that were replaced by the other device.
+const KEPT: usize = 20;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +40,11 @@ pub struct ConfigView {
     pub problem: Option<String>,
     /// Those that have one. The secrets themselves stay here.
     pub secrets: Vec<String>,
+    pub version: String,
+    /// The file that says what went wrong.
+    pub log: PathBuf,
+    /// When the configuration came from the other device, since the start.
+    pub adopted: Option<i64>,
 }
 
 pub fn choose_language(setting: &str) {
@@ -54,6 +63,9 @@ pub fn view(monitor: &Monitor, path: &Path) -> ConfigView {
         config,
         path: path.to_path_buf(),
         problem: monitor.problem(),
+        version: log::version(),
+        log: log::path(),
+        adopted: monitor.adopted(),
     }
 }
 
@@ -92,10 +104,43 @@ pub fn save(
     for (holder, server) in secrets::unused(old, &new) {
         // It stays bound to its server, so a leftover does no harm.
         if let Err(error) = monitor.secrets.set(&holder, &server, None) {
-            eprintln!("nuskuwatch: {error}");
+            log::note(&error);
         }
     }
     Ok(())
+}
+
+/// Takes over what was changed on the other device. Secrets that are no longer needed stay: they are bound to their
+/// server, and the change may be taken back.
+pub fn adopt(
+    monitor: &Monitor,
+    path: &Path,
+    config: Config,
+    apply: impl FnOnce(Config),
+) -> Result<(), String> {
+    config.validate()?;
+    set_aside(path).map_err(|error| error.to_string())?;
+    write(monitor, path, &config)?;
+    monitor.note_adopted();
+    log::note("took over the configuration of the other device");
+    apply(config);
+    Ok(())
+}
+
+/// Keeps the configuration before it is replaced by that of the other device.
+fn set_aside(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let folder = path.with_file_name("before-sync");
+    std::fs::create_dir_all(&folder)?;
+    std::fs::copy(path, folder.join(format!("config-{}.json", log::stamp())))?;
+    let files = std::fs::read_dir(&folder)?.flatten().map(|it| it.path());
+    let mut files: Vec<_> = files.collect();
+    // The names tell the time.
+    files.sort();
+    let old = files.len().saturating_sub(KEPT);
+    files[..old].iter().try_for_each(std::fs::remove_file)
 }
 
 /// Takes over the configuration of another device, also instead of one that cannot be read. It brings no secrets.
@@ -152,6 +197,8 @@ pub async fn try_entry(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const FILE: &str = r#"{ "version": 1, "grafana": [{ "id": "g", "name": "G", "url": "https://g.example.com" }],
@@ -203,12 +250,72 @@ mod tests {
             monitor.replace(it)
         })
         .unwrap();
-        let missing = monitor.open_elsewhere(request.clone()).await.unwrap_err();
+        let missing = crate::sync::open(&monitor, request.clone())
+            .await
+            .unwrap_err();
         assert!(!missing.contains("computer.invalid"));
         let code = HashMap::from([(crate::config::COMPUTER.into(), crate::remote::new_code())]);
         save(&monitor, &path, config, &code, |it| monitor.replace(it)).unwrap();
-        let error = monitor.open_elsewhere(request.clone()).await.unwrap_err();
+        let error = crate::sync::open(&monitor, request.clone())
+            .await
+            .unwrap_err();
         assert!(error.contains("computer.invalid"), "{error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_pages_know_every_field() {
+        let log = json!({ "type": "file", "path": "/a" });
+        let workload =
+            json!({ "type": "workload", "context": "a", "namespace": "b", "workload": "c" });
+        let checks = [
+            json!({ "type": "http", "url": "https://a", "off": true }),
+            json!({ "type": "tcp", "host": "a", "port": 1 }),
+            json!({ "type": "tls", "host": "a", "port": 1 }),
+            json!({ "type": "ping", "host": "a" }),
+            json!({ "type": "workloads", "context": "a", "namespace": "b", "names": ["c"] }),
+            json!({ "type": "grafana", "instance": "g", "folders": ["a"], "groups": ["b"], "without": ["c"], "labels": { "d": "e" } }),
+            json!({ "type": "loki", "instance": "g", "query": "{}", "minutes": 5, "warning": 1, "down": 2, "format": "f", "fields": ["a"] }),
+        ];
+        let full = |(index, check): (usize, &serde_json::Value)| {
+            let log = if index == 0 { &log } else { &workload };
+            json!({ "id": index.to_string(), "name": "a", "group": "b", "system": "c", "symbol": "d", "paused": true,
+                "interval": 60, "link": "e", "dashboard": "f", "log": log, "check": check })
+        };
+        let plain = json!({ "id": "x", "name": "a", "check": checks[1] });
+        let entries: Vec<_> = checks.iter().enumerate().map(full).chain([plain]).collect();
+        let grafana = json!([{ "id": "g", "name": "a", "url": "https://g" }]);
+        let config = json!({ "version": 1, "grafana": grafana, "entries": entries });
+        let view = |full: bool| ConfigView {
+            config: serde_json::from_value(config.clone()).unwrap(),
+            path: "a".into(),
+            problem: full.then(|| "b".into()),
+            secrets: vec!["c".into()],
+            version: "d".into(),
+            log: "e".into(),
+            adopted: full.then_some(1),
+        };
+        crate::tests::sample("ConfigView", &[view(true), view(false)]);
+    }
+
+    #[test]
+    fn what_comes_from_the_other_device_keeps_the_old_file_and_the_tokens() {
+        let folder = folder("adopt");
+        let path = folder.join("config.json");
+        let monitor = Monitor::new(Ok(Config::parse(FILE).unwrap()), Secrets::new(true));
+        let server = "https://g.example.com";
+        monitor.secrets.set("grafana:g", server, Some("x")).unwrap();
+        monitor.config().save(&path).unwrap();
+        let mut config = monitor.config();
+        config.grafana[0].url = "https://wrong.example.com".into();
+        adopt(&monitor, &path, config, |it| monitor.replace(it)).unwrap();
+        assert!(monitor.adopted().is_some());
+        let token = monitor.secrets.get("grafana:g", server);
+        assert_eq!(token.unwrap().as_deref(), Some("x"));
+        let kept = std::fs::read_dir(folder.join("before-sync")).unwrap();
+        let kept: Vec<_> = kept.map(|it| it.unwrap().path()).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(Config::load(&kept[0]).unwrap().grafana[0].url, server);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

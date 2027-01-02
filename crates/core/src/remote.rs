@@ -22,6 +22,8 @@
 //! can read or change them, and a recorded line is of no use later.
 
 use std::future::Future;
+use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
@@ -29,19 +31,23 @@ use aws_lc_rs::{hmac, rand};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use crate::lang::t;
 use crate::sync::{News, Report};
 
 pub const PORT: u16 = 47631;
-/// The number goes up when the two would no longer understand each other.
-const GREETING: &str = "NuskuWatch 2 ";
+/// The number goes up when the two would no longer understand each other. Both say it, so that both can tell the user.
+const NAME: &str = "NuskuWatch ";
+const GREETING: &str = "NuskuWatch 3 ";
 /// The answer to whoever does not know the code.
 const REFUSED: &str = "?";
 const PATIENCE: Duration = Duration::from_secs(8);
-/// One after another is answered, so nobody may keep the others waiting.
-const SHORT: Duration = Duration::from_secs(5);
+/// So that nobody can keep the others waiting without the code.
+const SHORT: Duration = Duration::from_secs(4);
+const CALLS: usize = 16;
+const CALLS_FROM_ONE: usize = 4;
 /// Much longer than what is known about hundreds of entries.
 const LONGEST: u64 = 8 * 1024 * 1024;
 /// Without those that look like others.
@@ -150,22 +156,44 @@ async fn line(stream: &mut TcpStream) -> std::io::Result<String> {
     Ok(line.trim_end().into())
 }
 
-/// Answers one after another until the task is stopped.
-pub async fn serve<F: Future<Output = Result<Reply, String>>>(
+/// Answers until the task is stopped. `refused` hears why somebody was turned away.
+pub async fn serve<F>(
     listener: TcpListener,
     code: &str,
-    hear: impl Fn(Message) -> F,
-) -> Result<(), String> {
-    let key = key(code)?;
+    hear: impl Fn(Message) -> F + Send + Sync + 'static,
+    refused: impl Fn(String) + Send + Sync + 'static,
+) -> Result<(), String>
+where
+    F: Future<Output = Result<Reply, String>> + Send + 'static,
+{
+    let shared = Arc::new((key(code)?, hear, refused));
+    let mut calls = JoinSet::new();
+    let mut open: Vec<IpAddr> = Vec::new();
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                // Whoever breaks off gets nothing.
-                let _ = timeout(SHORT, answer(stream, &key, &hear)).await;
-            }
+        let Ok((stream, from)) = listener.accept().await else {
             // Such as too many open files.
-            Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        };
+        let from = from.ip();
+        while let Some(done) = calls.try_join_next() {
+            if let Ok(done) = done {
+                let place = open.iter().position(|it| *it == done);
+                place.map(|it| open.swap_remove(it));
+            }
         }
+        let same = open.iter().filter(|it| **it == from).count();
+        if open.len() >= CALLS || same >= CALLS_FROM_ONE {
+            continue;
+        }
+        open.push(from);
+        let shared = shared.clone();
+        calls.spawn(async move {
+            let (key, hear, refused) = &*shared;
+            // Whoever breaks off gets nothing.
+            let _ = answer(stream, key, hear, refused).await;
+            from
+        });
     }
 }
 
@@ -173,29 +201,55 @@ async fn answer<F: Future<Output = Result<Reply, String>>>(
     mut stream: TcpStream,
     code: &hmac::Key,
     hear: &impl Fn(Message) -> F,
+    refused: &impl Fn(String),
 ) -> std::io::Result<()> {
     let own = number()?;
-    let greeting = format!("{GREETING}{own}\n");
-    stream.write_all(greeting.as_bytes()).await?;
-    let line = line(&mut stream).await?;
+    let line = timeout(SHORT, async {
+        let greeting = format!("{GREETING}{own}\n");
+        stream.write_all(greeting.as_bytes()).await?;
+        line(&mut stream).await
+    });
+    let line = line.await??;
+    if line.is_empty() {
+        return Ok(());
+    }
+    if line.starts_with(NAME) {
+        refused(other_version());
+        return Ok(());
+    }
     let (other, sealed) = line.split_once(' ').unwrap_or_default();
     let call = format!("{own} {other}");
     let answer = match unseal(&once_key(code, &call, "ask"), sealed) {
-        None => REFUSED.into(),
+        None => {
+            refused(
+                t(
+                    "NuskuBoard hat einen anderen Code",
+                    "NuskuBoard has another code",
+                )
+                .into(),
+            );
+            REFUSED.into()
+        }
         Some(text) => {
             let reply = match serde_json::from_str(&text) {
                 Ok(message) => hear(message).await,
                 Err(_) => Err(other_version()),
             };
+            if let Err(error) = &reply {
+                refused(error.clone());
+            }
             let reply = serde_json::to_string(&reply)?;
             seal(&once_key(code, &call, "answer"), reply)
         }
     };
-    stream.write_all(format!("{answer}\n").as_bytes()).await?;
-    stream.shutdown().await
+    timeout(SHORT, async {
+        stream.write_all(format!("{answer}\n").as_bytes()).await?;
+        stream.shutdown().await
+    })
+    .await?
 }
 
-fn other_version() -> String {
+pub fn other_version() -> String {
     t(
         "NuskuWatch und NuskuBoard passen nicht zusammen. Bitte beide aktualisieren.",
         "NuskuWatch and NuskuBoard do not go together. Please update both.",
@@ -216,6 +270,7 @@ async fn ask_at(host: &str, port: u16, code: &str, message: &Message) -> Result<
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
         let Some(other) = greeting.strip_prefix(GREETING) else {
+            stream.write_all(format!("{GREETING}\n").as_bytes()).await?;
             return Ok(Err(other_version()));
         };
         let own = number()?;
@@ -248,7 +303,7 @@ async fn ask_at(host: &str, port: u16, code: &str, message: &Message) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     async fn computer(code: String) -> (u16, Arc<Mutex<Vec<Request>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -256,7 +311,7 @@ mod tests {
         let opened = Arc::new(Mutex::new(Vec::new()));
         let seen = opened.clone();
         tokio::spawn(async move {
-            let hear = |message: Message| {
+            let hear = move |message: Message| {
                 let reply = match message {
                     Message::Report(_) => Ok(Reply::News(News::default())),
                     Message::Open(Request::Link { id }) if id == "none" => Err("no link".into()),
@@ -267,7 +322,7 @@ mod tests {
                 };
                 async move { reply }
             };
-            serve(listener, &code, hear).await
+            serve(listener, &code, hear, |_| ()).await
         });
         (port, opened)
     }
@@ -318,10 +373,44 @@ mod tests {
         let (recorded, answer) = say(None).await;
         assert_ne!(answer, REFUSED);
         assert!(!recorded.contains("secret") && !recorded.contains(&hex(b"secret")));
-        for line in [&recorded, "\n", "00 é\n", "00 abc\n", "00 \n"] {
+        for line in [&recorded, "00 é\n", "00 abc\n", "00 \n"] {
             assert_eq!(say(Some(line.to_string())).await.1, REFUSED);
         }
         assert_eq!(opened.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn somebody_who_says_nothing_blocks_nobody() {
+        let code = new_code();
+        let (port, _) = computer(code.clone()).await;
+        let mut silent = Vec::new();
+        for _ in 0..CALLS_FROM_ONE - 1 {
+            silent.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+        }
+        let message = Message::Report(Report::default());
+        let asked = ask_at("127.0.0.1", port, &code, &message);
+        let asked = timeout(Duration::from_secs(1), asked).await;
+        assert!(asked.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn both_learn_that_the_versions_differ() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (code, why) = (new_code(), heard.clone());
+        tokio::spawn(async move {
+            let hear = |_| async { Ok(Reply::Opened) };
+            serve(listener, &code, hear, move |it| {
+                why.lock().unwrap().push(it)
+            })
+            .await
+        });
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        line(&mut stream).await.unwrap();
+        stream.write_all(b"NuskuWatch 99 \n").await.unwrap();
+        assert_eq!(line(&mut stream).await.unwrap(), "");
+        assert_eq!(*heard.lock().unwrap(), [other_version()]);
     }
 
     #[test]

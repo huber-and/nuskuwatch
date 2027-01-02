@@ -16,23 +16,20 @@
 
 //! Decides when to check what, and keeps the results.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::checks::{grafana, http, loki, ping, tcp, tls, workloads};
-use crate::config::{self, origin, Auth, Check, Config, Entry, Grafana, Log};
+use crate::config::{origin, Check, Config, Entry, Log, Loki};
 use crate::dashboard::{self, Dashboard};
-use crate::kubectl::{Kubectl, Problem};
 use crate::lang::t;
-use crate::live::{Found, Tail};
+use crate::log;
 use crate::notify::Notices;
-use crate::remote;
 use crate::secrets::Secrets;
 use crate::state::{Outcome, State, Track};
 use crate::sync::{News, Told};
@@ -48,9 +45,19 @@ const NOTE: i64 = 60_000;
 /// After that much silence of NuskuBoard, the computer checks by itself.
 const SILENCE: i64 = 120_000;
 /// Until the board calls again after a pause of the computer, or until both have the same entries.
-const SOON: i64 = 15_000;
+const SOON: i64 = 30_000;
 /// The board calls every few seconds. After that much silence the line counts as broken.
 const QUIET: i64 = 20_000;
+/// How long the reason counts why the board was turned away. It tries again sooner.
+const REFUSAL: i64 = 60_000;
+/// Clocks that differ less are taken as the same.
+pub const SLACK: i64 = 2_000;
+
+mod ask;
+mod reading;
+
+use ask::{Access, Context};
+pub use reading::Reading;
 
 pub fn now() -> i64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -84,6 +91,9 @@ struct Inner {
     heard: Option<i64>,
     /// On the board: whether the computer answers.
     line: Option<Line>,
+    /// Why the board was turned away, and when.
+    refused: Option<(String, i64)>,
+    adopted: Option<i64>,
     /// Logs that the user has seen here, and when. NuskuBoard may not know yet.
     confirmed: HashMap<String, i64>,
     /// Counts the checks that were started.
@@ -99,11 +109,10 @@ struct Board {
     run: u64,
     /// Something was told while the two had different entries.
     missed: bool,
-    programs: bool,
-    /// What the user wants to have checked and the board does not know yet.
-    wanted: BTreeSet<String>,
-    /// What it knows about, but has not told yet.
-    asked: BTreeSet<String>,
+    /// What it can check.
+    kinds: BTreeSet<String>,
+    /// What the user wants to have checked, each time with another number.
+    wanted: BTreeMap<String, u64>,
 }
 
 /// Something that is asked once for all entries that need it: a namespace, a Grafana, or just one server.
@@ -120,16 +129,6 @@ struct Source {
     unreachable: bool,
 }
 
-/// What a check found out about its source.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Access {
-    Open,
-    /// To be left alone until the user has signed in.
-    Blocked,
-    /// To be left alone until its server answers. kubectl could open a login window every time.
-    Unreachable,
-}
-
 /// One look at a source, for all entries that need it.
 struct Job {
     run: u64,
@@ -138,34 +137,6 @@ struct Job {
     context: Context,
     /// Whether the server gave no answer the last time.
     unreachable: bool,
-}
-
-/// How far the log of an entry was read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Reading {
-    to: i64,
-    /// The last thing that was wrong, and when it was seen. The log moves on, but somebody should look at it.
-    found: Option<(Outcome, i64)>,
-    /// The user has seen everything up to here.
-    confirmed: Option<i64>,
-}
-
-/// What is written down about a log. Its lines stay where they are.
-#[derive(Debug, Serialize, Deserialize)]
-struct Note {
-    to: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    confirmed: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    found: Option<Finding>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Finding {
-    state: State,
-    message: String,
-    at: Option<i64>,
-    link: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -215,23 +186,6 @@ pub struct EntryStatus {
     off: bool,
 }
 
-/// What a check needs beside the entry itself.
-#[derive(Clone)]
-struct Context {
-    config: Config,
-    kubectl: Kubectl,
-}
-
-impl Context {
-    fn new(config: Config) -> Self {
-        let kubectl = Kubectl {
-            program: config.settings.kubectl.clone(),
-            kubeconfig: config.settings.kubeconfig.clone(),
-        };
-        Self { config, kubectl }
-    }
-}
-
 impl Monitor {
     pub fn new(config: Result<Config, String>, secrets: Secrets) -> Self {
         let (config, problem) = match config {
@@ -249,69 +203,6 @@ impl Monitor {
             wake: Notify::new(),
             programs: true,
             notes: None,
-        }
-    }
-
-    /// Goes on reading the logs where the last run stopped, and writes down how far it gets.
-    pub fn with_notes(self, path: PathBuf) -> Self {
-        let notes = std::fs::read(&path).unwrap_or_default();
-        // Without them, or with damaged ones, it starts afresh.
-        let notes: HashMap<String, Note> = serde_json::from_slice(&notes).unwrap_or_default();
-        let now = now();
-        let readings = notes.into_iter().map(|(id, note)| {
-            let found = note.found.map(|it| {
-                let mut outcome = Outcome::new(it.state, it.message);
-                outcome.certain = true;
-                (outcome.at, outcome.link) = (it.at, it.link);
-                // Nobody could see it in the meantime.
-                (outcome, now)
-            });
-            let reading = Reading {
-                to: note.to,
-                found,
-                confirmed: note.confirmed,
-            };
-            (id, reading)
-        });
-        self.inner.lock().unwrap().logs = readings.collect();
-        Self {
-            notes: Some(path),
-            ..self
-        }
-    }
-
-    /// What has to be written down now, if anything.
-    fn notes_at(&self, now: i64) -> Option<HashMap<String, Note>> {
-        let mut inner = self.inner.lock().unwrap();
-        if self.notes.is_none() || inner.note_due.is_none_or(|due| due > now) {
-            return None;
-        }
-        inner.note_due = None;
-        let known = |id: &str| inner.config.entries.iter().any(|it| it.id == id);
-        let logs = inner.logs.iter().filter(|(id, _)| known(id));
-        let notes = logs.map(|(id, reading)| {
-            let found = reading.found.as_ref().map(|(it, _)| Finding {
-                state: it.state,
-                message: it.message.clone(),
-                at: it.at,
-                link: it.link.clone(),
-            });
-            let note = Note {
-                to: reading.to,
-                confirmed: reading.confirmed,
-                found,
-            };
-            (id.clone(), note)
-        });
-        Some(notes.collect())
-    }
-
-    async fn write_notes(&self, now: i64) {
-        let (Some(path), Some(notes)) = (self.notes.clone(), self.notes_at(now)) else {
-            return;
-        };
-        if let Err(error) = blocking(move || config::write(&path, &notes)).await {
-            eprintln!("nuskuwatch: {error}");
         }
     }
 
@@ -344,9 +235,11 @@ impl Monitor {
             let (before, after) = (find(&old), find(&inner.config));
             matches!((before, after), (Some(a), Some(b)) if a.check == b.check)
         };
+        // At the start, the logs are known before anything else is.
+        let logs: Vec<String> = inner.logs.keys().filter(|id| same(id)).cloned().collect();
         let kept: Vec<String> = inner.tracks.keys().filter(|id| same(id)).cloned().collect();
         inner.tracks.retain(|id, _| kept.contains(id));
-        inner.logs.retain(|id, _| kept.contains(id));
+        inner.logs.retain(|id, _| logs.contains(id));
         inner.sources.clear();
         inner.problem = None;
         if inner.config.settings.remote {
@@ -374,7 +267,9 @@ impl Monitor {
         let entries = inner.config.entries.iter().filter(covered);
         let ids: Vec<String> = entries.map(|it| it.id.clone()).collect();
         if let Some(board) = &mut inner.board {
-            board.wanted.extend(ids);
+            board
+                .wanted
+                .extend(ids.into_iter().map(|it| (it, fresh(now))));
         }
         let keys: BTreeSet<String> = inner
             .config
@@ -396,27 +291,19 @@ impl Monitor {
 
     /// The user has seen what a log said. Only newer lines count from here on.
     pub fn confirm(&self, id: &str) {
-        self.confirm_at(id, now());
+        let mut inner = self.inner.lock().unwrap();
+        let now = now();
+        if inner.confirm(id, now) {
+            inner.confirmed.insert(id.into(), now);
+        }
+        drop(inner);
+        self.wake.notify_one();
     }
 
     /// The user has seen it on the computer at that time.
     pub fn confirm_until(&self, id: &str, at: i64) {
-        {
-            let mut inner = self.inner.lock().unwrap();
-            let Some(reading) = inner.logs.get_mut(id) else {
-                return;
-            };
-            if reading.confirmed.is_some_and(|it| it >= at) {
-                return;
-            }
-            let newer = |(found, _): &(Outcome, i64)| found.at.is_some_and(|it| it > at);
-            if reading.found.as_ref().is_some_and(newer) {
-                reading.confirmed = Some(at);
-                inner.note_due = Some(0);
-                return;
-            }
-        }
-        self.confirm_at(id, at);
+        self.inner.lock().unwrap().confirm_until(id, at);
+        self.wake.notify_one();
     }
 
     /// For the computer: everything that is known.
@@ -434,8 +321,22 @@ impl Monitor {
         known.collect()
     }
 
-    /// NuskuBoard has called. `same` says whether both have the same entries.
-    pub fn hear(&self, same: bool, programs: bool, told: Vec<Told>, now: i64, news: &mut News) {
+    /// The kinds of checks that this device can carry out.
+    pub fn kinds(&self, config: &Config) -> BTreeSet<String> {
+        let able = |it: &&Entry| self.programs || !it.check.needs_program();
+        let able = config.entries.iter().filter(able);
+        able.map(|it| it.check.kind().into()).collect()
+    }
+
+    /// NuskuBoard has called. `same` says whether both have the same entries, `kinds` what it can check.
+    pub fn hear(
+        &self,
+        same: bool,
+        kinds: BTreeSet<String>,
+        told: Vec<Told>,
+        now: i64,
+        news: &mut News,
+    ) {
         let mut inner = self.inner.lock().unwrap();
         inner.heard = Some(now);
         if same {
@@ -444,18 +345,17 @@ impl Monitor {
                 until: now,
                 run: fresh(now),
                 missed: false,
-                programs,
-                wanted: BTreeSet::new(),
-                asked: BTreeSet::new(),
+                kinds: BTreeSet::new(),
+                wanted: BTreeMap::new(),
             });
             if std::mem::take(&mut board.missed) {
                 board.run = fresh(now);
             }
             board.until = now + SILENCE;
-            board.programs = programs;
+            board.kinds = kinds;
             inner.board = Some(board);
             for it in told {
-                inner.follow(it, now);
+                news.newer.extend(inner.follow(it, now));
             }
         }
         let Some(board) = &mut inner.board else {
@@ -463,10 +363,39 @@ impl Monitor {
         };
         board.missed |= !same;
         news.run = board.run;
-        news.check = std::mem::take(&mut board.wanted).into_iter().collect();
-        board.asked.extend(news.check.iter().cloned());
+        // Until the board has answered. An answer to it may get lost.
+        let wanted = board.wanted.iter();
+        news.check = wanted.map(|(id, number)| (id.clone(), *number)).collect();
         let confirmed = inner.confirmed.iter();
         news.confirmed = confirmed.map(|(id, at)| (id.clone(), *at)).collect();
+    }
+
+    /// On the board: what the computer found while the board was silent.
+    pub fn follow(&self, told: Vec<Told>) {
+        let mut inner = self.inner.lock().unwrap();
+        for it in told {
+            inner.follow(it, now());
+        }
+        drop(inner);
+        self.wake.notify_one();
+    }
+
+    /// Why the other device was turned away.
+    pub fn note_refusal(&self, why: String) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.refused.as_ref().is_none_or(|(it, _)| *it != why) {
+            log::note(&format!("a call was refused: {why}"));
+        }
+        inner.refused = Some((why, now()));
+    }
+
+    pub fn note_adopted(&self) {
+        self.inner.lock().unwrap().adopted = Some(now());
+    }
+
+    /// When the configuration of the other device was taken over, since the start.
+    pub fn adopted(&self) -> Option<i64> {
+        self.inner.lock().unwrap().adopted
     }
 
     /// On the board: how the last call went. None without a computer.
@@ -480,30 +409,6 @@ impl Monitor {
         let mut inner = self.inner.lock().unwrap();
         let track = inner.tracks.entry(id.into()).or_insert(Track::new(1));
         track.apply(outcome, 2, 2);
-    }
-
-    fn confirm_at(&self, id: &str, now: i64) {
-        let mut inner = self.inner.lock().unwrap();
-        let entry = inner.config.entries.iter().find(|it| it.id == id);
-        let Some(key) = entry.map(source_of) else {
-            return;
-        };
-        let Some(reading) = inner.logs.get_mut(id) else {
-            return;
-        };
-        reading.found = None;
-        reading.confirmed = Some(now);
-        inner.note_due = Some(0);
-        inner.confirmed.insert(id.into(), now);
-        if let Some(track) = inner.tracks.get_mut(id) {
-            track.confirm(t("Bestätigt", "Confirmed"), now);
-        }
-        // A check that is under way still counts the old lines.
-        let source = inner.sources.entry(key).or_default();
-        source.run = None;
-        source.due = 0;
-        drop(inner);
-        self.wake.notify_one();
     }
 
     /// The charts behind an entry for the last `span` seconds.
@@ -521,31 +426,6 @@ impl Monitor {
         let config = self.config();
         let entry = config.entries.iter().find(|it| it.id == id)?;
         dashboard::page(&entry.dashboard, &config.grafana, span)
-    }
-
-    /// Asks the computer of the settings to open something.
-    pub async fn open_elsewhere(&self, request: remote::Request) -> Result<(), String> {
-        let (computer, code) = self.computer().await?;
-        remote::ask(&computer, &code, &remote::Message::Open(request)).await?;
-        Ok(())
-    }
-
-    /// The name of the computer of the settings and its code.
-    pub async fn computer(&self) -> Result<(String, String), String> {
-        let computer = self.config().settings.computer.trim().to_string();
-        if computer.is_empty() {
-            return Err(t("Kein Computer eingetragen", "No computer entered").into());
-        }
-        let code = self
-            .secret(config::COMPUTER.into(), computer.clone())
-            .await?;
-        let code = code.ok_or_else(|| {
-            t(
-                "Der Code für den Computer fehlt in den Einstellungen",
-                "The code for the computer is missing in the settings",
-            )
-        })?;
-        Ok((computer, code))
     }
 
     pub fn mute(&self, until: Option<i64>) {
@@ -583,7 +463,8 @@ impl Monitor {
             None => inner.link_of(entry),
             Some(index) => {
                 let outcome = inner.tracks.get(id)?.last.as_ref()?;
-                outcome.details.get(index)?.link.clone()
+                let link = outcome.details.get(index)?.link.clone()?;
+                inner.is_own(entry, &link).then_some(link)
             }
         }
     }
@@ -615,43 +496,6 @@ impl Monitor {
         Some((configured().or_else(workload)?, seconds))
     }
 
-    /// The log of an entry that counts lines in Loki, and what was found there. None for any other entry.
-    pub async fn live(
-        &self,
-        id: &str,
-        zone: i32,
-    ) -> Option<Result<(String, Tail, Option<Found>), String>> {
-        let context = Context::new(self.config());
-        let entry = context.config.entries.iter().find(|it| it.id == id)?;
-        let Check::Loki(loki) = &entry.check else {
-            return None;
-        };
-        let found = self.found(id, i64::from(loki.minutes) * 60_000);
-        let parts = [&entry.group, &entry.system, &entry.name];
-        let parts: Vec<_> = parts.into_iter().filter(|it| !it.is_empty()).collect();
-        let title = parts.iter().map(|it| it.as_str()).collect::<Vec<_>>();
-        let opened = async {
-            let (instance, token) = self.grafana(&loki.instance, &context).await?;
-            let tail = Tail::open(instance.clone(), token, loki.clone(), zone).await?;
-            Ok((title.join(" › "), tail, found))
-        };
-        Some(opened.await)
-    }
-
-    fn found(&self, id: &str, length: i64) -> Option<Found> {
-        let inner = self.inner.lock().unwrap();
-        let track = inner.tracks.get(id)?;
-        let last = track.last.as_ref()?;
-        if !matches!(last.state, State::Down | State::Warning) {
-            return None;
-        }
-        let to = last.at.or(last.read_to)?;
-        Some(Found {
-            from: to - length,
-            to,
-        })
-    }
-
     /// Looks for something to do until the app ends. `publish` runs after every change, `tell` for every message.
     pub async fn run(
         self: Arc<Self>,
@@ -663,6 +507,12 @@ impl Monitor {
             // Nothing else may tell that the other device is silent.
             let current = self.inner.lock().unwrap().line(now());
             if line != current {
+                let text = match &current {
+                    None => "not set up".into(),
+                    Some(it) if it.connected => "connected".into(),
+                    Some(it) => format!("broken {}", it.problem.as_deref().unwrap_or_default()),
+                };
+                log::note(&format!("line to the other device: {text}"));
                 line = current;
                 publish();
             }
@@ -695,6 +545,14 @@ impl Monitor {
             // Otherwise nothing would happen until the clock is where it was before.
             for source in inner.sources.values_mut() {
                 source.due = source.due.min(now);
+            }
+            if let Some(board) = &mut inner.board {
+                board.until = board.until.min(now + SOON);
+            }
+            for reading in inner.logs.values_mut() {
+                // Otherwise nothing would count until then.
+                reading.to = reading.to.min(now);
+                reading.confirmed = reading.confirmed.map(|it| it.min(now));
             }
         }
         if slept {
@@ -744,173 +602,6 @@ impl Monitor {
             messages.clear();
         }
         (due, messages)
-    }
-
-    /// One outcome per entry.
-    async fn ask(
-        &self,
-        entries: &[Entry],
-        context: &Context,
-        unreachable: bool,
-    ) -> (Vec<Outcome>, Access) {
-        let Some(first) = entries.first() else {
-            return (Vec::new(), Access::Open);
-        };
-        let failed = |error: String| vec![Outcome::new(State::Unknown, error); entries.len()];
-        if !self.programs && first.check.needs_program() {
-            let text = t(
-                "Auf diesem Gerät nicht möglich",
-                "Not possible on this device",
-            );
-            return (failed(text.into()), Access::Open);
-        }
-        match &first.check {
-            Check::Workloads {
-                context: cluster,
-                namespace,
-                ..
-            } => {
-                let (kubectl, cluster, namespace) =
-                    (context.kubectl.clone(), cluster.clone(), namespace.clone());
-                let no_answer = || {
-                    let text = t(
-                        "Der Cluster ist nicht erreichbar",
-                        "The cluster cannot be reached",
-                    );
-                    (failed(text.into()), Access::Unreachable)
-                };
-                if unreachable && !workloads::answers(&kubectl, &cluster).await {
-                    return no_answer();
-                }
-                let found = {
-                    let (kubectl, cluster) = (kubectl.clone(), cluster.clone());
-                    blocking(move || workloads::fetch(&kubectl, &cluster, &namespace)).await
-                };
-                match found {
-                    Ok(found) => {
-                        let judge = |entry: &Entry| match &entry.check {
-                            Check::Workloads { names, .. } => workloads::judge(&found, names),
-                            _ => unreachable!("grouped by source"),
-                        };
-                        (entries.iter().map(judge).collect(), Access::Open)
-                    }
-                    // Such as without the VPN. That passes without the user.
-                    Err(Problem::SignIn(_)) if !workloads::answers(&kubectl, &cluster).await => {
-                        no_answer()
-                    }
-                    Err(Problem::SignIn(text)) => {
-                        let hint = t(
-                            "Nach der Anmeldung „Jetzt prüfen“ wählen.",
-                            "Choose \"Check now\" after signing in.",
-                        );
-                        (failed(format!("{text} – {hint}")), Access::Blocked)
-                    }
-                    Err(Problem::Other(text)) => (failed(text), Access::Open),
-                }
-            }
-            Check::Grafana { instance, .. } => {
-                let (instance, token) = match self.grafana(instance, context).await {
-                    Ok(found) => found,
-                    Err(error) => return (failed(error), Access::Open),
-                };
-                let rules = match grafana::fetch(instance, token.as_deref()).await {
-                    Ok(rules) => rules,
-                    Err(error) => return (failed(error), Access::Open),
-                };
-                let judge = |entry: &Entry| match &entry.check {
-                    Check::Grafana {
-                        folders,
-                        groups,
-                        without,
-                        labels,
-                        firing,
-                        ..
-                    } => {
-                        let filter = grafana::Filter {
-                            folders,
-                            groups,
-                            without,
-                            labels,
-                        };
-                        grafana::judge(&rules, instance, filter, *firing)
-                    }
-                    _ => unreachable!("grouped by source"),
-                };
-                (entries.iter().map(judge).collect(), Access::Open)
-            }
-            Check::Loki(loki) => match self.grafana(&loki.instance, context).await {
-                Ok((instance, token)) => {
-                    let (since, confirmed) = self.read_to(&first.id);
-                    let token = token.as_deref();
-                    let outcome = loki::check(loki, instance, token, since, confirmed, now()).await;
-                    (vec![outcome], Access::Open)
-                }
-                Err(error) => (failed(error), Access::Open),
-            },
-            Check::Http(http) => {
-                let secret = if http.auth == Auth::None {
-                    Ok(None)
-                } else {
-                    self.secret(format!("check:{}", first.id), origin(&http.url))
-                        .await
-                };
-                match secret {
-                    Ok(secret) => (
-                        vec![http::check(http, secret.as_deref()).await],
-                        Access::Open,
-                    ),
-                    Err(error) => (failed(error), Access::Open),
-                }
-            }
-            Check::Tcp { host, port } => (vec![tcp::check(host, *port).await], Access::Open),
-            Check::Tls {
-                host,
-                port,
-                warn_days,
-            } => (
-                vec![tls::check(host, *port, *warn_days).await],
-                Access::Open,
-            ),
-            Check::Ping { host } => {
-                let host = host.clone();
-                (
-                    vec![blocking(move || ping::check(&host)).await],
-                    Access::Open,
-                )
-            }
-        }
-    }
-
-    /// How far a log was read, and up to where the user has confirmed it.
-    fn read_to(&self, id: &str) -> (Option<i64>, Option<i64>) {
-        let inner = self.inner.lock().unwrap();
-        let reading = inner.logs.get(id);
-        (reading.map(|it| it.to), reading.and_then(|it| it.confirmed))
-    }
-
-    /// An instance with its token.
-    async fn grafana<'a>(
-        &self,
-        id: &str,
-        context: &'a Context,
-    ) -> Result<(&'a Grafana, Option<String>), String> {
-        let instance = context.config.instance(id).ok_or("Grafana?")?;
-        let token = self
-            .secret(format!("grafana:{id}"), origin(&instance.url))
-            .await?;
-        Ok((instance, token))
-    }
-
-    /// The system may ask the user first. The other checks must not wait for that.
-    async fn secret(&self, holder: String, server: String) -> Result<Option<String>, String> {
-        let secrets = self.secrets.clone();
-        let found = blocking(move || secrets.get(&holder, &server)).await;
-        found.map_err(|error| {
-            t(
-                format!("Kein Zugriff auf den Schlüsselbund: {error}"),
-                format!("No access to the keychain: {error}"),
-            )
-        })
     }
 
     fn finish(&self, job: Job, outcomes: Vec<Outcome>, access: Access, now: i64) {
@@ -965,43 +656,6 @@ impl Monitor {
             source.unreachable = access == Access::Unreachable;
         }
     }
-
-    /// Tries an entry that is not stored yet.
-    pub async fn try_out(&self, entry: Entry, config: Config) -> Outcome {
-        let context = Context::new(config);
-        let (mut outcomes, _) = self
-            .ask(std::slice::from_ref(&entry), &context, false)
-            .await;
-        outcomes.remove(0)
-    }
-}
-
-impl Reading {
-    /// What was wrong stays for `hold`, unless there is something new that is at least as bad.
-    fn read(&mut self, to: i64, outcome: Outcome, now: i64, hold: i64) -> Outcome {
-        self.to = to;
-        let held = self
-            .found
-            .take()
-            .filter(|(_, seen)| now.saturating_sub(*seen) < hold);
-        let wrong = |state: State| matches!(state, State::Down | State::Warning);
-        if wrong(outcome.state)
-            && !held
-                .as_ref()
-                .is_some_and(|(it, _)| it.state == State::Down && outcome.state != State::Down)
-        {
-            let mut found = outcome.clone();
-            found.at = found.at.or(Some(to));
-            self.found = Some((found, now));
-            return outcome;
-        }
-        self.found = held;
-        match &self.found {
-            // Whether the log can be read at all is worth knowing too.
-            Some((found, _)) if outcome.state != State::Unknown => found.clone(),
-            _ => outcome,
-        }
-    }
 }
 
 impl EntryStatus {
@@ -1029,9 +683,12 @@ impl Inner {
         }
         // The clock may have been set back.
         let recent = |at: i64| (now - at).abs() < QUIET;
+        let connected = self.heard.is_some_and(recent);
+        let refused = self.refused.as_ref();
+        let refused = refused.filter(|(_, at)| !connected && (now - at).abs() < REFUSAL);
         Some(Line {
-            connected: self.heard.is_some_and(recent),
-            problem: None,
+            connected,
+            problem: refused.map(|(why, _)| why.clone()),
         })
     }
 
@@ -1041,36 +698,108 @@ impl Inner {
 
     /// Whether NuskuBoard checks it at the moment.
     fn is_covered(&self, entry: &Entry, now: i64) -> bool {
-        let able = |it: &Board| it.programs || !entry.check.needs_program();
+        let able = |it: &Board| it.kinds.contains(entry.check.kind());
         self.hears_board(now) && self.board.as_ref().is_some_and(able)
     }
 
-    /// Takes over what the board knows about an entry.
-    fn follow(&mut self, told: Told, now: i64) {
-        let entry = self.config.entries.iter().find(|it| it.id == told.id);
-        let Some(name) = entry.map(Entry::title) else {
+    /// The user has seen what a log said up to `at`.
+    fn confirm(&mut self, id: &str, at: i64) -> bool {
+        let entry = self.config.entries.iter().find(|it| it.id == id);
+        let Some(key) = entry.map(source_of) else {
+            return false;
+        };
+        let Some(reading) = self.logs.get_mut(id) else {
+            return false;
+        };
+        reading.found = None;
+        reading.confirmed = Some(at);
+        self.note_due = Some(0);
+        if let Some(track) = self.tracks.get_mut(id) {
+            track.confirm(t("Bestätigt", "Confirmed"), at);
+        }
+        // A check that is under way still counts the old lines.
+        let source = self.sources.entry(key).or_default();
+        source.run = None;
+        source.due = 0;
+        true
+    }
+
+    /// The same, but seen on the other device. What has come since then stays.
+    fn confirm_until(&mut self, id: &str, at: i64) {
+        let Some(reading) = self.logs.get_mut(id) else {
             return;
         };
-        if let Some(reading) = told.reading {
-            let seen = self.confirmed.get(&told.id);
-            if seen.is_some_and(|at| reading.confirmed.is_none_or(|it| it < *at)) {
-                // It tells again as soon as it knows what the user has seen.
-                return;
+        if reading.confirmed.is_some_and(|it| it >= at) {
+            return;
+        }
+        let newer = |(found, _): &(Outcome, i64)| found.at.is_some_and(|it| it > at);
+        if reading.found.as_ref().is_some_and(newer) {
+            reading.confirmed = Some(at);
+            self.note_due = Some(0);
+        } else {
+            self.confirm(id, at);
+        }
+    }
+
+    /// Takes over what the other device knows about an entry, or answers with what is known here since then.
+    fn follow(&mut self, told: Told, now: i64) -> Option<Told> {
+        let entry = self.config.entries.iter().find(|it| it.id == told.id)?;
+        // On the computer, only what the board is there for.
+        if self.config.settings.remote && !self.is_covered(entry, now) {
+            return None;
+        }
+        let (id, name) = (told.id, entry.title());
+        let (mut track, mut reading) = (told.track, told.reading);
+        let checked = self.tracks.get(&id).and_then(|it| it.checked);
+        if checked > track.checked {
+            if let Some(at) = reading.and_then(|it| it.confirmed) {
+                self.confirm_until(&id, at);
             }
-            self.confirmed.remove(&told.id);
-            self.logs.insert(told.id.clone(), reading);
+            return Some(Told {
+                track: self.tracks.get(&id)?.clone(),
+                reading: self.logs.get(&id).cloned(),
+                id,
+            });
+        }
+        let mut seen = false;
+        if let Some(reading) = &mut reading {
+            let at = self.confirmed.get(&id);
+            if at.is_some_and(|at| reading.confirmed.is_none_or(|it| it + 2 * SLACK < *at)) {
+                // It tells again as soon as it knows what the user has seen.
+                return None;
+            }
+            self.confirmed.remove(&id);
+            if let Some(own) = self.logs.get(&id) {
+                seen = reading.confirmed > own.confirmed;
+                let confirmed = reading.confirmed.max(own.confirmed);
+                let failed = track.last.as_ref().is_none_or(|it| it.read_to.is_none());
+                if failed && own.to > reading.to {
+                    *reading = own.clone();
+                }
+                reading.confirmed = confirmed;
+            }
+        }
+        if let Some(reading) = reading {
+            self.logs.insert(id.clone(), reading);
             self.note_due.get_or_insert(now + NOTE);
         }
-        if let Some(board) = &mut self.board {
-            board.asked.remove(&told.id);
+        if checked < track.checked {
+            if let Some(board) = &mut self.board {
+                board.wanted.remove(&id);
+            }
         }
-        let last = told.track.last.as_ref();
+        // It may have been told before this device slept.
+        track.checked = track.checked.map(|it| it.min(now));
+        let last = track.last.as_ref();
         let message = last.map(|it| it.message.clone()).unwrap_or_default();
-        let track = self.tracks.entry(told.id);
-        let notice = track.or_insert_with(|| Track::new(now)).follow(told.track);
-        if let Some(notice) = notice {
+        let own = self.tracks.entry(id).or_insert_with(|| Track::new(now));
+        if seen {
+            own.settle();
+        }
+        if let Some(notice) = own.follow(track) {
             self.notices.add(notice, &name, &message, now);
         }
+        None
     }
 
     fn status_of(&self, entry: &Entry) -> EntryStatus {
@@ -1091,15 +820,7 @@ impl Inner {
             group: entry.group.clone(),
             system: entry.system.clone(),
             symbol: entry.symbol.clone(),
-            kind: match entry.check {
-                Check::Http(_) => "http",
-                Check::Tcp { .. } => "tcp",
-                Check::Tls { .. } => "tls",
-                Check::Ping { .. } => "ping",
-                Check::Workloads { .. } => "workloads",
-                Check::Grafana { .. } => "grafana",
-                Check::Loki(_) => "loki",
-            },
+            kind: entry.check.kind(),
             state,
             since: track.map_or(0, |it| it.since),
             checked: track.and_then(|it| it.checked),
@@ -1121,8 +842,18 @@ impl Inner {
 
     /// Whether the board still has to answer.
     fn is_asked(&self, entry: &Entry) -> bool {
-        let asked = |it: &Board| it.wanted.contains(&entry.id) || it.asked.contains(&entry.id);
+        let asked = |it: &Board| it.wanted.contains_key(&entry.id);
         self.is_covered(entry, now()) && self.board.as_ref().is_some_and(asked)
+    }
+
+    /// What the other device tells may only lead to the Grafana of the entry.
+    fn is_own(&self, entry: &Entry, link: &str) -> bool {
+        let (Check::Grafana { instance, .. } | Check::Loki(Loki { instance, .. })) = &entry.check
+        else {
+            return false;
+        };
+        let instance = self.config.instance(instance);
+        instance.is_some_and(|it| origin(&it.url) == origin(link))
     }
 
     fn link_of(&self, entry: &Entry) -> Option<String> {
@@ -1140,6 +871,7 @@ impl Inner {
                 let last = self.tracks.get(&entry.id).and_then(|it| it.last.as_ref());
                 // Without an answer yet, the data source is not known.
                 let known = last.and_then(|it| it.link.clone());
+                let known = known.filter(|it| self.is_own(entry, it));
                 known.or_else(|| Some(grafana(&loki.instance)? + "/explore"))
             }
             _ => None,
@@ -1242,7 +974,8 @@ mod tests {
         let now = now();
         let hear = |same, now| {
             let mut news = News::default();
-            monitor.hear(same, false, vec![], now, &mut news);
+            let kinds = ["ping".to_string()].into();
+            monitor.hear(same, kinds, vec![], now, &mut news);
             news
         };
         let keys = |now| {
@@ -1272,8 +1005,10 @@ mod tests {
         assert_eq!(keys(now), ["b"]);
         monitor.check_now(Some("a"));
         assert!(monitor.status().entries[0].checking);
-        assert_eq!(hear(true, now).check, ["a"]);
-        assert!(hear(true, now).check.is_empty());
+        let wanted = hear(true, now).check;
+        assert_eq!(wanted[0].0, "a");
+        // The answer may get lost.
+        assert_eq!(hear(true, now).check, wanted);
         for at in (1000..SILENCE).step_by(10_000) {
             assert_eq!(keys(now + at), ["b"]);
         }
@@ -1281,6 +1016,172 @@ mod tests {
         both.sort();
         assert_eq!(both, ["a", "b"]);
         assert_ne!(hear(true, now + SILENCE).run, run);
+    }
+
+    fn told(monitor: &Monitor, id: &str) -> Told {
+        let told = monitor.tell().into_iter().find(|it| it.id == id);
+        told.unwrap()
+    }
+
+    fn outcome(state: State, read_to: i64) -> Outcome {
+        let mut outcome = Outcome::new(state, "x");
+        (outcome.certain, outcome.read_to) = (true, Some(read_to));
+        outcome
+    }
+
+    /// A computer whose board checks logs, and one check of its entry "a" on each.
+    fn devices() -> (Monitor, Monitor) {
+        let loki = json!({ "type": "loki", "instance": "g", "source": "", "query": "{a=\"b\"}", "minutes": 5, "warning": 1, "down": 1 });
+        let device = || monitor(vec![entry("a", loki.clone())]);
+        let (board, computer) = (device(), device());
+        computer.inner.lock().unwrap().config.settings.remote = true;
+        (board, computer)
+    }
+
+    fn checked(monitor: &Monitor, state: State, now: i64) {
+        monitor.check_now(None);
+        monitor.inner.lock().unwrap().last_look = now;
+        let job = monitor.look(now).0.remove(0);
+        monitor.finish(job, vec![outcome(state, now)], Access::Open, now);
+    }
+
+    fn call(board: &Monitor, computer: &Monitor, now: i64) -> News {
+        let mut news = News::default();
+        let kinds = ["loki".to_string()].into();
+        computer.hear(true, kinds, board.tell(), now, &mut news);
+        news
+    }
+
+    fn messages(monitor: &Monitor, now: i64) -> usize {
+        // They are collected for a moment.
+        monitor
+            .inner
+            .lock()
+            .unwrap()
+            .notices
+            .take(now + 60_000)
+            .len()
+    }
+
+    #[test]
+    fn a_board_that_comes_back_learns_what_it_missed() {
+        let (board, computer) = devices();
+        let start = now() - 3_600_000;
+        checked(&board, State::Ok, start);
+        call(&board, &computer, start);
+        let later = start + 1_800_000;
+        checked(&computer, State::Down, later);
+        assert_eq!(messages(&computer, later), 1);
+        let news = call(&board, &computer, later + 1_000);
+        assert_eq!(computer.status().entries[0].state, State::Down);
+        assert_eq!(messages(&computer, later + 1_000), 0);
+        board.follow(news.newer);
+        assert_eq!(told(&board, "a"), told(&computer, "a"));
+        assert!(call(&board, &computer, later + 2_000).newer.is_empty());
+    }
+
+    #[test]
+    fn what_was_seen_on_the_board_is_no_recovery() {
+        let (board, computer) = devices();
+        let start = now() - 10_000;
+        checked(&board, State::Down, start);
+        call(&board, &computer, start);
+        assert_eq!(messages(&computer, start), 1);
+        board.confirm("a");
+        call(&board, &computer, start + 1_000);
+        assert_eq!(computer.status().entries[0].state, State::Ok);
+        assert_eq!(messages(&computer, start + 1_000), 0);
+    }
+
+    #[test]
+    fn a_new_configuration_at_the_start_keeps_what_was_read() {
+        let (board, _) = devices();
+        let reading = Reading {
+            to: 5,
+            ..Reading::default()
+        };
+        board.inner.lock().unwrap().logs.insert("a".into(), reading);
+        board.replace(board.config());
+        assert_eq!(board.read_to("a").0, Some(5));
+    }
+
+    #[test]
+    fn only_the_board_s_kinds_come_from_it() {
+        let (board, computer) = devices();
+        let start = now() - 10_000;
+        checked(&board, State::Down, start);
+        let mut news = News::default();
+        computer.hear(true, BTreeSet::new(), board.tell(), start, &mut news);
+        assert_eq!(computer.status().entries[0].state, State::Unknown);
+    }
+
+    #[test]
+    fn does_not_wait_for_a_silent_board_after_the_clock_was_set_back() {
+        let (board, computer) = devices();
+        let start = now();
+        call(&board, &computer, start);
+        computer.look(start);
+        let back = start - 3_600_000;
+        assert!(computer.look(back).0.is_empty());
+        // One look after another, or it would count as sleep.
+        let looks = (1..=3).map(|it| computer.look(back + it * SOON / 3).0.len());
+        assert_eq!(looks.sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn the_pages_know_every_field() {
+        let detail = |link: Option<&str>| crate::state::Detail {
+            name: "a".into(),
+            state: State::Down,
+            message: "b".into(),
+            link: link.map(Into::into),
+            workload: link.map(Into::into),
+        };
+        let entry = |state, full: bool| EntryStatus {
+            id: "a".into(),
+            name: "b".into(),
+            group: "c".into(),
+            system: "d".into(),
+            symbol: "e".into(),
+            kind: "http",
+            state,
+            since: 1,
+            checked: full.then_some(2),
+            checking: false,
+            unconfirmed: true,
+            outcome: full.then(|| Outcome {
+                latency_ms: Some(3),
+                details: vec![detail(None), detail(Some("x"))],
+                at: Some(4),
+                link: Some("y".into()),
+                read_to: Some(5),
+                ..Outcome::new(state, "z")
+            }),
+            link: full.then(|| "f".into()),
+            has_log: false,
+            has_dashboard: true,
+            confirmable: false,
+            off: true,
+        };
+        let states = [
+            State::Ok,
+            State::Warning,
+            State::Down,
+            State::Unknown,
+            State::Paused,
+        ];
+        let status = |full: bool| Status {
+            overall: State::Ok,
+            entries: states.iter().map(|it| entry(*it, full)).collect(),
+            muted_until: full.then_some(6),
+            problem: full.then(|| "g".into()),
+            board: full.then_some(true),
+            line: full.then(|| Line {
+                connected: false,
+                problem: Some("h".into()),
+            }),
+        };
+        crate::tests::sample("Status", &[status(true), status(false)]);
     }
 
     #[test]
@@ -1294,7 +1195,8 @@ mod tests {
         let start = now() - 10_000;
         let talk = || {
             let mut news = News::default();
-            computer.hear(true, true, board.tell(), now(), &mut news);
+            let kinds = ["loki".to_string()].into();
+            computer.hear(true, kinds, board.tell(), now(), &mut news);
             for (id, at) in &news.confirmed {
                 board.confirm_until(id, *at);
             }
@@ -1488,7 +1390,7 @@ mod tests {
         // Another look does not mean that it was seen.
         monitor.check_now(Some("a"));
         assert_eq!(read(State::Ok, None, 16_000), State::Warning);
-        monitor.confirm_at("a", 16_500);
+        monitor.inner.lock().unwrap().confirm("a", 16_500);
         let status = monitor.status();
         assert_eq!(status.overall, State::Ok);
         assert!(!status.entries[0].confirmable);
@@ -1550,7 +1452,7 @@ mod tests {
         // What nobody has confirmed is still there, however long it was off.
         read(&second, State::Ok, now());
         assert_eq!(second.status().overall, State::Down);
-        second.confirm_at("a", 5_000_000);
+        second.inner.lock().unwrap().confirm("a", 5_000_000);
         second.write_notes(0).await;
 
         let third = start();
@@ -1573,7 +1475,7 @@ mod tests {
         monitor.finish(job, found(1_000), Access::Open, 1_000);
         monitor.check_now(None);
         let job = monitor.look(2_000).0.remove(0);
-        monitor.confirm_at("a", 2_500);
+        monitor.inner.lock().unwrap().confirm("a", 2_500);
         monitor.finish(job, found(3_000), Access::Open, 3_000);
         assert_eq!(monitor.status().overall, State::Ok);
         // It is looked at again at once.

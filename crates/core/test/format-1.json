@@ -1,0 +1,112 @@
+{
+  "grafana": [
+    {
+      "id": "g",
+      "name": "G",
+      "url": "https://g"
+    }
+  ],
+  "entries": [
+    {
+      "id": "a",
+      "name": "a",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "http",
+        "url": "https://a",
+        "head": false,
+        "status": "",
+        "contains": "",
+        "jsonPath": "",
+        "jsonValue": "",
+        "slowMs": 0,
+        "auth": "none",
+        "user": ""
+      }
+    },
+    {
+      "id": "b",
+      "name": "b",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "tcp",
+        "host": "a.example.com",
+        "port": 1
+      }
+    },
+    {
+      "id": "c",
+      "name": "c",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "tls",
+        "host": "c",
+        "port": 443,
+        "warnDays": 21
+      }
+    },
+    {
+      "id": "d",
+      "name": "d",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "ping",
+        "host": "d"
+      }
+    },
+    {
+      "id": "e",
+      "name": "e",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "workloads",
+        "context": "x",
+        "namespace": "y",
+        "names": []
+      }
+    },
+    {
+      "id": "f",
+      "name": "f",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "grafana",
+        "instance": "g",
+        "folders": [],
+        "labels": {},
+        "firing": "down"
+      }
+    },
+    {
+      "id": "g",
+      "name": "g",
+      "group": "",
+      "paused": false,
+      "link": "",
+      "check": {
+        "type": "loki",
+        "instance": "g",
+        "source": "",
+        "query": "{}",
+        "minutes": 5,
+        "warning": 1,
+        "down": 2
+      }
+    }
+  ],
+  "interval": 60,
+  "failures": 2,
+  "hold": 60
+}

@@ -20,16 +20,18 @@
 //! The board calls every few seconds. It tells what has changed, and the answer brings what the user has done on the
 //! computer meanwhile.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aws_lc_rs::digest;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, Entry, Grafana};
-use crate::monitor::{self, now, Monitor, Reading};
+use crate::config::{self, Config, Entry, Grafana, FORMAT};
+use crate::lang::t;
+use crate::log;
+use crate::monitor::{self, now, Monitor, Reading, SLACK};
 use crate::remote::{self, Message, Reply};
 use crate::state::Track;
 
@@ -82,14 +84,29 @@ pub struct Told {
     pub reading: Option<Reading>,
 }
 
+impl Told {
+    fn shift(&mut self, by: i64) {
+        self.track.shift(by);
+        if let Some(reading) = &mut self.reading {
+            reading.shift(by);
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Report {
+    /// The board, as opposed to any other.
+    id: String,
+    /// That of the configuration.
+    format: u32,
+    /// The time of the board. Its clock may be wrong, or that of the computer.
+    now: i64,
     /// Stands for the configuration. None if that cannot be read.
     config: Option<String>,
     /// A new device, which has nothing to say yet.
     empty: bool,
-    /// Whether it can start kubectl.
-    pub programs: bool,
+    /// The kinds of checks it can carry out.
+    pub kinds: BTreeSet<String>,
     /// The configuration itself, if the computer wanted it.
     shared: Option<Shared>,
     /// Only what has changed since the last call.
@@ -106,13 +123,17 @@ pub struct News {
     config: Option<Shared>,
     /// Logs that the user has seen, and when.
     pub confirmed: Vec<(String, i64)>,
-    /// Entries that the user wants to have checked.
-    pub check: Vec<String>,
+    /// Entries that the user wants to have checked, each time with another number.
+    pub check: Vec<(String, u64)>,
+    /// What the computer found while the board was silent.
+    pub newer: Vec<Told>,
 }
 
-/// The configurations when both were the same for the last time. They look different if the versions of the apps do.
+/// The board this computer belongs to, and the configurations when both were the same for the last time. They look
+/// different if the versions of the apps do.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Agreed {
+    id: String,
     board: String,
     own: String,
 }
@@ -133,22 +154,43 @@ impl Desk {
         }
     }
 
-    /// `store` writes a configuration and puts it to use. Before that, `keep` puts the old one aside.
+    /// Another board may come, such as after there is a new code.
+    pub fn forget(&self) {
+        *self.agreed.lock().unwrap() = None;
+        let _ = std::fs::remove_file(&self.path);
+    }
+
+    /// `store` keeps the old configuration, writes the new one and puts it to use.
     pub fn hear(
         &self,
         monitor: &Monitor,
-        report: Report,
-        keep: impl FnOnce() -> Result<(), String>,
+        mut report: Report,
+        now: i64,
         store: impl FnOnce(Config) -> Result<(), String>,
     ) -> Result<News, String> {
+        if report.format != FORMAT {
+            return Err(remote::other_version());
+        }
         let mut news = News::default();
         let mut agreed = self.agreed.lock().unwrap();
+        // Two would overwrite each other forever.
+        if agreed.as_ref().is_some_and(|it| it.id != report.id) {
+            return Err(t(
+                "NuskuWatch ist schon mit einem anderen NuskuBoard verbunden. Mit „Neuer Code“ löst du es.",
+                "NuskuWatch is already connected with another NuskuBoard. \"New code\" ends that.",
+            )
+            .into());
+        }
+        let ahead = now - report.now;
+        let ahead = if ahead.abs() < SLACK { 0 } else { ahead };
+        report.entries.iter_mut().for_each(|it| it.shift(ahead));
         let config = monitor.config();
         let own = Shared::of(&config);
         let mark = own.mark();
         let mut same = false;
         if let (Some(board), None) = (&report.config, monitor.problem()) {
             let current = Agreed {
+                id: report.id.clone(),
                 board: board.clone(),
                 own: mark.clone(),
             };
@@ -159,22 +201,23 @@ impl Desk {
                 same = true;
                 self.agree(&mut agreed, current);
             } else if let Some(shared) = report.shared {
-                if own_changed {
-                    keep()?;
+                if own_changed && before.is_some() {
+                    log::note("both configurations were changed, so that of the board counts");
                 }
                 store(shared.put_into(config))?;
                 let own = Shared::of(&monitor.config()).mark();
-                let board = board.clone();
-                self.agree(&mut agreed, Agreed { board, own });
+                self.agree(&mut agreed, Agreed { own, ..current });
                 same = true;
-            } else if report.empty || (own_changed && !board_changed) {
+            } else if (report.empty && before.is_none()) || (own_changed && !board_changed) {
                 news.config = Some(own);
             } else {
                 // If both have changed, the board wins.
                 news.want = true;
             }
         }
-        monitor.hear(same, report.programs, report.entries, now(), &mut news);
+        monitor.hear(same, report.kinds, report.entries, now, &mut news);
+        news.newer.iter_mut().for_each(|it| it.shift(-ahead));
+        news.confirmed.iter_mut().for_each(|(_, at)| *at -= ahead);
         Ok(news)
     }
 
@@ -183,30 +226,57 @@ impl Desk {
             return;
         }
         // Without it, the board wins after the next start. That is no reason to stop.
-        if let Err(error) = crate::config::write(&self.path, &now) {
-            eprintln!("nuskuwatch: {error}");
+        if let Err(error) = config::write(&self.path, &now) {
+            log::note(&error);
         }
         *agreed = Some(now);
     }
 }
 
+/// A name for this board that no other one has. It stays the same.
+pub fn identity(path: &Path) -> String {
+    let known = std::fs::read(path).ok();
+    let known = known.and_then(|it| serde_json::from_slice(&it).ok());
+    known.unwrap_or_else(|| {
+        let id = remote::new_code();
+        if let Err(error) = config::write(path, &id) {
+            log::note(&error);
+        }
+        id
+    })
+}
+
 /// The side of the board: what the computer knows already.
 #[derive(Default)]
 struct Line {
+    id: String,
     run: u64,
+    /// The last wish of the user that was fulfilled, for each entry.
+    checked: HashMap<String, u64>,
     told: HashMap<String, Told>,
     wanted: bool,
 }
 
 impl Line {
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            ..Self::default()
+        }
+    }
+
     fn report(&self, monitor: &Monitor) -> (Report, Vec<Told>) {
-        let shared = Shared::of(&monitor.config());
+        let config = monitor.config();
+        let shared = Shared::of(&config);
         let all = monitor.tell();
         let new = all.iter().filter(|it| self.told.get(&it.id) != Some(*it));
         let report = Report {
+            id: self.id.clone(),
+            format: FORMAT,
+            now: now(),
             config: monitor.problem().is_none().then(|| shared.mark()),
             empty: shared.entries.is_empty(),
-            programs: monitor.runs_programs(),
+            kinds: monitor.kinds(&config),
             // Before the first answer it is not known what the computer knows.
             entries: if self.run == 0 {
                 Vec::new()
@@ -238,24 +308,57 @@ impl Line {
         for (id, at) in &news.confirmed {
             monitor.confirm_until(id, *at);
         }
-        for id in &news.check {
-            monitor.check_now(Some(id));
+        monitor.follow(news.newer);
+        for (id, number) in news.check {
+            // The computer repeats it until it has heard the result.
+            if self.checked.get(&id) != Some(&number) {
+                monitor.check_now(Some(&id));
+                self.checked.insert(id, number);
+            }
         }
         if let Some(shared) = news.config {
             let config = monitor.config();
             // Unless the user has changed something here in the meantime.
             if mark == Some(Shared::of(&config).mark()) {
-                store(shared.put_into(config))?;
-                return Ok(true);
+                let new = shared.put_into(config);
+                // The computer would send it again and again if this app could not keep all of it.
+                let changed = Some(Shared::of(&new).mark()) != mark;
+                if changed {
+                    store(new)?;
+                }
+                return Ok(changed);
             }
         }
         Ok(again || news.want)
     }
 }
 
-/// Keeps the computer of the settings up to date, if there is one, until the app ends.
-pub async fn run(monitor: Arc<Monitor>, store: impl Fn(Config) -> Result<(), String>) {
-    let mut line = Line::default();
+/// Asks the computer of the settings to open something.
+pub async fn open(monitor: &Monitor, request: remote::Request) -> Result<(), String> {
+    let (computer, code) = computer(monitor).await?;
+    remote::ask(&computer, &code, &Message::Open(request)).await?;
+    Ok(())
+}
+
+/// The name of the computer of the settings and its code.
+async fn computer(monitor: &Monitor) -> Result<(String, String), String> {
+    let computer = monitor.config().settings.computer.trim().to_string();
+    if computer.is_empty() {
+        return Err(t("Kein Computer eingetragen", "No computer entered").into());
+    }
+    let code = monitor.secret(config::COMPUTER.into(), computer.clone());
+    let code = code.await?.ok_or_else(|| {
+        t(
+            "Der Code für den Computer fehlt in den Einstellungen",
+            "The code for the computer is missing in the settings",
+        )
+    })?;
+    Ok((computer, code))
+}
+
+/// Keeps the computer of the settings up to date, if there is one, until the app ends. `id` is the name of this board.
+pub async fn run(monitor: Arc<Monitor>, id: String, store: impl Fn(Config) -> Result<(), String>) {
+    let mut line = Line::new(&id);
     let mut failed = false;
     loop {
         let wanted = !monitor.config().settings.computer.trim().is_empty();
@@ -276,7 +379,7 @@ pub async fn run(monitor: Arc<Monitor>, store: impl Fn(Config) -> Result<(), Str
                 continue;
             }
             Err(error) => {
-                line = Line::default();
+                line = Line::new(&id);
                 (CALL_AGAIN, Some(error))
             }
         };
@@ -293,7 +396,7 @@ async fn call(
     line: &mut Line,
     store: impl Fn(Config) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let (host, code) = monitor.computer().await?;
+    let (host, code) = computer(monitor).await?;
     let (report, all) = line.report(monitor);
     let mark = report.config.clone();
     match remote::ask(&host, &code, &Message::Report(report)).await? {
@@ -332,7 +435,10 @@ mod tests {
         computer: Monitor,
         line: Line,
         desk: Desk,
+        /// How often the computer took over the configuration of the board.
         kept: Cell<u32>,
+        /// How far its clock is ahead.
+        ahead: i64,
     }
 
     impl Pair {
@@ -343,9 +449,10 @@ mod tests {
             Self {
                 board: device(board),
                 computer: device(computer),
-                line: Line::default(),
+                line: Line::new("one"),
                 desk: Desk::new(path),
                 kept: Cell::new(0),
+                ahead: 0,
             }
         }
 
@@ -357,14 +464,12 @@ mod tests {
                 let report = serde_json::from_str(&serde_json::to_string(&report).unwrap());
                 let (computer, board) = (&self.computer, &self.board);
                 let store = |config| {
+                    self.kept.set(self.kept.get() + 1);
                     computer.replace(config);
                     Ok(())
                 };
-                let keep = || {
-                    self.kept.set(self.kept.get() + 1);
-                    Ok(())
-                };
-                let news = self.desk.hear(computer, report.unwrap(), keep, store);
+                let now = now() + self.ahead;
+                let news = self.desk.hear(computer, report.unwrap(), now, store);
                 let store = |config| {
                     board.replace(config);
                     Ok(())
@@ -399,19 +504,100 @@ mod tests {
         assert_eq!((pair.ids(), pair.kept.get()), (both("c"), 1));
         Pair::change(&pair.board, vec![tcp("d", 1)]);
         pair.talk();
-        assert_eq!((pair.ids(), pair.kept.get()), (both("d"), 1));
+        assert_eq!((pair.ids(), pair.kept.get()), (both("d"), 2));
         Pair::change(&pair.board, vec![tcp("e", 1)]);
         Pair::change(&pair.computer, vec![tcp("f", 1)]);
         pair.talk();
-        assert_eq!((pair.ids(), pair.kept.get()), (both("e"), 2));
+        assert_eq!((pair.ids(), pair.kept.get()), (both("e"), 3));
         // What belongs to one device stays there.
         assert!(pair.computer.config().settings.remote);
         // Also after the next start of the computer.
         pair.desk = Desk::new(pair.desk.path.clone());
         Pair::change(&pair.computer, vec![tcp("g", 1)]);
         pair.talk();
-        assert_eq!((pair.ids(), pair.kept.get()), (both("g"), 2));
+        assert_eq!((pair.ids(), pair.kept.get()), (both("g"), 3));
+        // The last one is gone for good.
+        Pair::change(&pair.board, vec![]);
+        pair.talk();
+        assert_eq!(pair.ids(), (vec![], vec![]));
         std::fs::remove_file(&pair.desk.path).unwrap();
+    }
+
+    #[test]
+    fn a_second_board_is_turned_away_until_there_is_a_new_code() {
+        let mut pair = Pair::new("second", vec![tcp("a", 1)], vec![]);
+        pair.talk();
+        let other = device(vec![tcp("b", 1)]);
+        let report = || Line::new("two").report(&other).0;
+        let refused = pair
+            .desk
+            .hear(&pair.computer, report(), now(), |_| panic!("stored"));
+        assert!(refused.is_err());
+        pair.desk.forget();
+        let heard = pair.desk.hear(&pair.computer, report(), now(), |_| Ok(()));
+        assert!(heard.unwrap().want);
+    }
+
+    #[test]
+    fn apps_with_other_formats_leave_each_other_alone() {
+        let pair = Pair::new("format", vec![tcp("a", 1)], vec![]);
+        let mut report = pair.line.report(&pair.board).0;
+        report.format += 1;
+        let heard = pair
+            .desk
+            .hear(&pair.computer, report, now(), |_| panic!("stored"));
+        assert_eq!(heard, Err(remote::other_version()));
+    }
+
+    /// If this fails, raise `FORMAT`, give the file its number, and let the test write it with `UPDATE=1`.
+    #[test]
+    fn the_format_has_not_changed() {
+        let grafana = json!([{ "id": "g", "name": "G", "url": "https://g" }]);
+        let entries = vec![
+            entry("a", json!({ "type": "http", "url": "https://a" })),
+            tcp("b", 1),
+            entry("c", json!({ "type": "tls", "host": "c", "port": 443 })),
+            entry("d", json!({ "type": "ping", "host": "d" })),
+            entry(
+                "e",
+                json!({ "type": "workloads", "context": "x", "namespace": "y" }),
+            ),
+            entry("f", json!({ "type": "grafana", "instance": "g" })),
+            entry(
+                "g",
+                json!({ "type": "loki", "instance": "g", "query": "{}", "minutes": 5, "warning": 1, "down": 2 }),
+            ),
+        ];
+        let config = Config {
+            grafana: serde_json::from_value(grafana).unwrap(),
+            entries,
+            ..Config::default()
+        };
+        let text = serde_json::to_string_pretty(&Shared::of(&config)).unwrap() + "\n";
+        let name = format!("test/format-{FORMAT}.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        if std::env::var_os("UPDATE").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &text).unwrap();
+        }
+        let known = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(known.replace('\r', ""), text);
+    }
+
+    #[test]
+    fn clocks_may_differ() {
+        for ahead in [-300_000, 300_000] {
+            let entries = || vec![tcp("a", 1)];
+            let mut pair = Pair::new(&format!("clock{ahead}"), entries(), entries());
+            pair.ahead = ahead;
+            pair.talk();
+            pair.board.note_outcome("a", Outcome::new(State::Ok, "x"));
+            pair.talk();
+            let checked = |it: &Monitor| it.tell()[0].track.checked.unwrap();
+            let apart = checked(&pair.computer) - checked(&pair.board);
+            assert!((apart - ahead).abs() < 1_000, "{apart}");
+            std::fs::remove_file(&pair.desk.path).unwrap();
+        }
     }
 
     #[test]
@@ -422,7 +608,7 @@ mod tests {
         assert_eq!(pair.ids(), (vec![], vec!["a".into()]));
         assert_eq!(pair.computer.status().board, Some(false));
         pair.board = device(vec![]);
-        pair.line = Line::default();
+        pair.line = Line::new("one");
         pair.talk();
         assert_eq!(pair.ids(), (vec!["a".into()], vec!["a".into()]));
         assert_eq!(pair.computer.status().board, Some(true));

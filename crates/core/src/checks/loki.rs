@@ -96,7 +96,8 @@ async fn count_and_judge(
         (count_in(&answer)?, now, gap)
     } else {
         // Piece by piece, so that the limits keep their meaning. The worst piece counts.
-        let pieces = (gap + usual - 1) / usual;
+        let pieces = gap / usual;
+        let begin = now - pieces * usual;
         let params = [
             ("query", counting(usual)),
             ("start", nanoseconds(now - (pieces - 1) * usual)),
@@ -105,7 +106,20 @@ async fn count_and_judge(
         ];
         let answer = ask(instance, token, &format!("{api}/query_range"), &params).await?;
         let (count, end) = peak_in(&answer)?.unwrap_or((0, now));
-        (count, end.min(now), usual)
+        let found = (count, end.min(now), usual);
+        // What is left at the beginning is shorter. Anything before it was read or confirmed.
+        let rest = gap % usual;
+        let before = if rest < 1_000 {
+            0
+        } else {
+            let params = [("query", counting(rest)), ("time", nanoseconds(begin))];
+            count_in(&ask(instance, token, &format!("{api}/query"), &params).await?)?
+        };
+        if before > found.0 {
+            (before, begin, rest)
+        } else {
+            found
+        }
     };
     let latency = started.elapsed();
 
@@ -411,7 +425,7 @@ mod tests {
     #[tokio::test]
     async fn makes_up_for_the_time_the_computer_slept() {
         let pieces = r#"{"data":{"resultType":"matrix","result":[{"metric":{},"values":[[1799999100,"2"],[1799999400,"30"],[1800000000,"1"]]}]}}"#;
-        let answers = [SOURCES, pieces, LINES].map(|body| ("200 OK", body.into()));
+        let answers = [SOURCES, pieces, COUNT, LINES].map(|body| ("200 OK", body.into()));
         let (url, requests) = serve(answers.into());
         let slept = Some(NOW - 22 * 60_000);
         let outcome = check(&loki(5, 20), &instance(&url), Some("a"), slept, None, NOW).await;
@@ -421,9 +435,12 @@ mod tests {
         assert_eq!(outcome.read_to, Some(NOW));
         requests.recv().unwrap();
         let range = requests.recv().unwrap();
-        // Five pieces cover 22 minutes. The first one ends 20 minutes ago.
+        // Four pieces cover 20 minutes. The first one ends 15 minutes ago.
         assert!(range.contains("query_range?") && range.contains("step=300s"));
-        assert!(range.contains("start=1799998800000000000&end=1800000000000000000"));
+        assert!(range.contains("start=1799999100000000000&end=1800000000000000000"));
+        // The two minutes before them. Nothing before those counts again.
+        let rest = requests.recv().unwrap();
+        assert!(rest.contains("120s") && rest.contains("time=1799998800000000000"));
         let lines = requests.recv().unwrap();
         assert!(lines.contains("start=1799999100000000000&end=1799999400000000000"));
     }

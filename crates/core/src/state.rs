@@ -184,6 +184,27 @@ impl Track {
         self.notice()
     }
 
+    /// The clocks of two devices differ.
+    pub fn shift(&mut self, by: i64) {
+        let last = self.last.as_mut();
+        let (at, read_to) = last.map_or((None, None), |it| (it.at.as_mut(), it.read_to.as_mut()));
+        let times = [
+            Some(&mut self.since),
+            Some(&mut self.first_failure),
+            self.checked.as_mut(),
+            at,
+            read_to,
+        ];
+        for time in times.into_iter().flatten() {
+            *time += by;
+        }
+    }
+
+    /// The user knows about it, from wherever. Then there is nothing to tell about its end.
+    pub fn settle(&mut self) {
+        self.announced = false;
+    }
+
     /// Another device has looked.
     pub fn follow(&mut self, other: Self) -> Option<Notice> {
         let announced = self.announced;

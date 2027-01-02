@@ -68,7 +68,7 @@ fn bind(holder: &str, account: &str) -> Result<Option<String>, Error> {
     };
     entry(account)?.set_password(&secret)?;
     if let Err(error) = old.delete_credential() {
-        eprintln!("nuskuwatch: {error}");
+        crate::log::note(&error.to_string());
     }
     Ok(Some(secret))
 }

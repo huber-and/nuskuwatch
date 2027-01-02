@@ -19,11 +19,10 @@
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
-use std::collections::HashMap;
-
 use nuskuwatch_core::config;
 use nuskuwatch_core::lang::t;
-use nuskuwatch_core::monitor::blocking;
+use nuskuwatch_core::log;
+use nuskuwatch_core::monitor::{blocking, now};
 use nuskuwatch_core::remote::{self, Message, Reply, Request, PORT};
 use nuskuwatch_core::session;
 use nuskuwatch_core::sync::{Desk, Report};
@@ -83,12 +82,14 @@ async fn start(app: &AppHandle) -> Result<JoinHandle<()>, String> {
         })?;
     let handle = app.clone();
     Ok(tauri::async_runtime::spawn(async move {
-        let hear = |message| {
+        let monitor = handle.state::<Monitoring>().inner().clone();
+        let refused = move |why| monitor.note_refusal(why);
+        let hear = move |message| {
             let app = handle.clone();
             async move { hear(app, message).await }
         };
-        if let Err(error) = remote::serve(listener, &code, hear).await {
-            eprintln!("nuskuwatch: {error}");
+        if let Err(error) = remote::serve(listener, &code, hear, refused).await {
+            log::note(&error);
         }
     }))
 }
@@ -119,21 +120,8 @@ async fn hear(app: AppHandle, message: Message) -> Result<Reply, String> {
 fn follow(app: &AppHandle, report: Report) -> Result<Reply, String> {
     let monitor = app.state::<Monitoring>();
     let path = &app.state::<Paths>().config;
-    let keep = || {
-        let aside = path.with_file_name("config.before-sync.json");
-        let copied = if path.exists() {
-            std::fs::copy(path, aside).map(|_| ())
-        } else {
-            Ok(())
-        };
-        copied.map_err(|error| error.to_string())
-    };
-    let store = |config| {
-        session::save(&monitor, path, config, &HashMap::new(), |config| {
-            apply(app, config)
-        })
-    };
-    let news = app.state::<Desk>().hear(&monitor, report, keep, store)?;
+    let store = |config| session::adopt(&monitor, path, config, |config| apply(app, config));
+    let news = app.state::<Desk>().hear(&monitor, report, now(), store)?;
     publish(app);
     Ok(Reply::News(news))
 }
@@ -178,6 +166,8 @@ pub async fn renew_pairing(app: &AppHandle) -> Result<(), String> {
             .set(holder, server, Some(&remote::new_code()))
     })
     .await?;
+    // Another board may use it.
+    app.state::<Desk>().forget();
     stop(&mut *app.state::<Remote>().0.lock().await).await;
     follow_settings(app).await
 }

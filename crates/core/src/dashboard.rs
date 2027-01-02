@@ -677,6 +677,51 @@ fn seconds(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pages_know_every_field() {
+        let panel = |kind, full: bool| Panel {
+            title: "a".into(),
+            kind,
+            width: 12,
+            unit: "bytes".into(),
+            decimals: full.then_some(1),
+            min: full.then_some(0.5),
+            max: full.then_some(1.5),
+            calc: "last".into(),
+            steps: vec![Step {
+                value: full.then_some(2.5),
+                color: "red".into(),
+            }],
+            step: 30,
+            series: vec![Series {
+                name: "b".into(),
+                points: vec![(1, 2.5)],
+            }],
+            rows: vec![Row {
+                time: 1,
+                level: "WARN".into(),
+                service: "c".into(),
+                message: "d".into(),
+                detail: "e".into(),
+            }],
+            more: 3,
+            error: full.then(|| "f".into()),
+        };
+        let charts = Dashboard {
+            title: "g".into(),
+            from: 1,
+            to: 2,
+            refresh: 30,
+            panels: vec![
+                panel(Kind::Lines, true),
+                panel(Kind::Stat, false),
+                panel(Kind::Log, false),
+            ],
+            skipped: vec!["h".into()],
+        };
+        crate::tests::sample("Charts", &[charts]);
+    }
     use crate::checks::http::tests::serve;
 
     const NOW: i64 = 1_800_000_000;

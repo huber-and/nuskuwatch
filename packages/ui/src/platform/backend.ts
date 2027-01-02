@@ -40,6 +40,10 @@ export interface Outcome {
   /** When it happened, if a check found it only later, such as after the computer slept. */
   readonly at: number | null;
   readonly details: readonly Detail[];
+  /** Only for the backend. */
+  readonly certain?: boolean;
+  readonly link?: string | null;
+  readonly readTo?: number | null;
 }
 
 /** Times are milliseconds since 1970. */
@@ -77,7 +81,7 @@ export interface Status {
   readonly problem: string | null;
   /** Whether NuskuBoard does the checks. Null if it is not connected at all. */
   readonly board?: boolean | null;
-  /** The line to the other device. Null if none is set up. */
+  /** The line to the other device, and why it is broken if that is known. Null if none is set up. */
   readonly line?: { readonly connected: boolean; readonly problem: string | null } | null;
 }
 
@@ -180,6 +184,12 @@ export interface Config {
 export interface ConfigView {
   readonly config: Config;
   readonly path: string;
+  /** Where the log file is. */
+  readonly log: string;
+  /** Of the app. */
+  readonly version: string;
+  /** When the configuration of the other device was taken over for the last time since the start. */
+  readonly adopted: number | null;
   readonly problem: string | null;
   /** Those that have one, such as `check:…` or `grafana:…`. The secrets themselves never get here. */
   readonly secrets: readonly string[];

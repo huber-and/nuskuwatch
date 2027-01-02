@@ -117,15 +117,19 @@ impl Tail {
             .read_to
             .map_or(earliest, |it| (it - OVERLAP).max(earliest));
         let query = selector(&self.loki.query).to_string();
-        let lines = match self.lines(&query, from, now, self.limit).await {
-            Ok(lines) => lines,
+        let limit = self.limit;
+        let lines = match self.lines(&query, from, now, limit).await {
+            Ok(lines) => {
+                self.limit = (limit * 2).min(MOST);
+                lines
+            }
             Err(error) => {
                 // Fewer may still arrive in time.
                 self.limit = (self.limit / 3).max(LEAST);
                 return Err(error);
             }
         };
-        let full = lines.len() >= self.limit;
+        let full = lines.len() >= limit;
         let mut text = String::new();
         if let (Some(read_to), Some(((oldest, _), _))) = (self.read_to, lines.first_key_value()) {
             // Only the newest were fetched, so those in between are missing.

@@ -121,7 +121,7 @@ pub async fn run(app: AppHandle) {
             let known = view(&app).version;
             match check(&app).await {
                 Ok(()) => announce(&app, known),
-                Err(error) => eprintln!("nuskuwatch: updates: {error}"),
+                Err(error) => nuskuwatch_core::log::note(&format!("updates: {error}")),
             }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -148,7 +148,7 @@ fn announce(app: &AppHandle, known: Option<String>) {
     );
     let message = app.notification().builder().title(title).body(text);
     if let Err(error) = message.show() {
-        eprintln!("nuskuwatch: {error}");
+        nuskuwatch_core::log::note(&error.to_string());
     }
 }
 

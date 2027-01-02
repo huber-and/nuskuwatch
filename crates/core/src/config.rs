@@ -20,12 +20,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::dashboard;
 use crate::lang::t;
+
+/// Goes up with every change of what both devices share: an older app would drop what it does not know.
+pub const FORMAT: u32 = 1;
 
 const VERSION: u32 = 1;
 pub const MIN_INTERVAL: u64 = 10;
@@ -266,7 +270,10 @@ pub fn write(path: &Path, content: &impl Serialize) -> Result<(), String> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
-        let new = path.with_extension("json.new");
+        // Two may write at the same time.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let new = path.with_extension(format!("{number}.new"));
         let mut file = fs::File::create(&new)?;
         file.write_all(&serde_json::to_vec_pretty(content)?)?;
         file.sync_all()?;
@@ -360,6 +367,18 @@ impl Config {
 }
 
 impl Check {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Http(_) => "http",
+            Self::Tcp { .. } => "tcp",
+            Self::Tls { .. } => "tls",
+            Self::Ping { .. } => "ping",
+            Self::Workloads { .. } => "workloads",
+            Self::Grafana { .. } => "grafana",
+            Self::Loki(_) => "loki",
+        }
+    }
+
     /// Whether it starts another program. Not every device allows that.
     pub fn needs_program(&self) -> bool {
         matches!(self, Self::Workloads { .. })
